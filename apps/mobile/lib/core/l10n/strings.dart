@@ -12,6 +12,12 @@ class AppStrings {
   String get emergencyDisclaimer => isHi
       ? 'यह ऐप 112 / 911 / 999 आपातकालीन सेवाओं का विकल्प नहीं है।'
       : 'HomePulse does not replace 112 / 911 / 999 emergency services.';
+  String get medicalDisclaimer => isHi
+      ? 'दवाई रिमाइंडर चिकित्सीय सलाह नहीं हैं।'
+      : 'Medicine reminders are not medical advice.';
+  String get pauseTitle => isHi ? 'लोकेशन शेयरिंग स्थिति' : 'Location Sharing Status';
+  String get pingLocation => isHi ? 'लोकेशन देखें' : 'Get Live Location';
+  String get whoViewedMe => isHi ? 'मेरी लोकेशन किसने देखी' : 'Who Viewed My Location';
 
   // Exact Play Store Prominent Disclosure copy for ACCESS_BACKGROUND_LOCATION
   String get prominentLocationDisclosure => isHi

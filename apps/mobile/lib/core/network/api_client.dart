@@ -41,6 +41,11 @@ class ApiClient {
     await prefs.clear();
   }
 
+  Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
+    final res = await _dio.get<Map<String, dynamic>>(path, queryParameters: query);
+    return res.data?['data'];
+  }
+
   Future<Map<String, dynamic>> postIdempotent(
     String path,
     Map<String, dynamic> body,
@@ -55,6 +60,11 @@ class ApiClient {
 
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) async {
     final res = await _dio.patch<Map<String, dynamic>>(path, data: body);
+    return (res.data?['data'] as Map<String, dynamic>?) ?? {};
+  }
+
+  Future<Map<String, dynamic>> delete(String path) async {
+    final res = await _dio.delete<Map<String, dynamic>>(path);
     return (res.data?['data'] as Map<String, dynamic>?) ?? {};
   }
 }
