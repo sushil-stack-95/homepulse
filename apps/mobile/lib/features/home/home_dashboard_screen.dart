@@ -94,7 +94,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           children: [
             Expanded(
               child: DropdownButtonFormField<String>(
-                value: _selectedCircle,
+                initialValue: _selectedCircle,
                 decoration: const InputDecoration(
                   labelText: 'Active Family Circle',
                   border: OutlineInputBorder(),
