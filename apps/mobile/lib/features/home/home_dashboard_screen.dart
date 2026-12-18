@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/strings.dart';
 import '../status/pause_status_sheet.dart';
+import 'home_map_widget.dart';
 
 class FamilySummary {
   const FamilySummary({
@@ -147,22 +148,26 @@ class HomeDashboardScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Container(
-          height: 160,
-          decoration: BoxDecoration(
-            color: const Color(0xFFE2E8F0),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFCBD5E1)),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.map_rounded, size: 42, color: Color(0xFF0F766E)),
-              const SizedBox(height: 8),
-              Text(activeFamily?.name ?? 'Google Maps Pin View', style: const TextStyle(fontWeight: FontWeight.bold)),
-              const Text('Live API Connected · Swap with GoogleMap widget on device', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
-            ],
-          ),
+        HomeMapWidget(
+          title: activeFamily?.name ?? 'Google Maps Pin View',
+          pins: [
+            FamilyMapPin(
+              id: 'self',
+              label: '$userName (You)',
+              lat: 26.8467,
+              lng: 80.9462,
+              isPaused: isPaused,
+            ),
+          ],
+          safeZones: const [
+            SafeZoneCircle(
+              id: 'home',
+              name: 'Home',
+              lat: 26.8467,
+              lng: 80.9462,
+              radiusMeters: 150,
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         Card(

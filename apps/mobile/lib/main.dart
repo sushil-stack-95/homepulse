@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'core/l10n/strings.dart';
 import 'core/network/api_client.dart';
+import 'core/config/app_config.dart';
+import 'core/services/push_notification_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/onboarding/permission_onboarding_screen.dart';
 import 'features/home/home_dashboard_screen.dart';
@@ -58,12 +60,37 @@ class _HomePulseAppState extends State<HomePulseApp> {
       final token = res['accessToken']?.toString();
       if (token != null && token.isNotEmpty) {
         await _api.saveToken(token);
+        await _initPushNotifications();
         await _syncDashboardData();
       }
     } catch (_) {
       // Allow UI preview gracefully if backend is offline (e.g., widget tests / emulator off)
     }
     if (mounted) setState(() => _loggedIn = true);
+  }
+
+  Future<void> _initPushNotifications() async {
+    await PushNotificationService.instance.initialize(
+      onTokenRefresh: (pushToken) async {
+        try {
+          await _api.postIdempotent('/v1/user/devices/register', {
+            'deviceId': 'hp_${pushToken.substring(0, pushToken.length > 16 ? 16 : pushToken.length)}',
+            'platform': 'android',
+            'pushToken': pushToken,
+            'locationPermStatus': 'always',
+            'pushPermStatus': 'granted',
+          });
+        } catch (_) {}
+      },
+      onDataPush: (data) async {
+        final type = data['type'];
+        if (type == AppConfig.pushForceLogoutWipe) {
+          await _handleLogout();
+        } else if (type == AppConfig.pushPlanUpdated || type == AppConfig.pushSosAlert || type == AppConfig.pushSosResolved) {
+          await _syncDashboardData();
+        }
+      },
+    );
   }
 
   Future<void> _syncDashboardData() async {
