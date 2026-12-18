@@ -4,9 +4,20 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/strings.dart';
 
 class SosAndSafetyScreen extends StatefulWidget {
-  const SosAndSafetyScreen({super.key, required this.strings});
+  const SosAndSafetyScreen({
+    super.key,
+    required this.strings,
+    this.activeIncidentId,
+    required this.onTriggerSos,
+    required this.onResolveSos,
+    required this.onStartTrip,
+  });
 
   final AppStrings strings;
+  final String? activeIncidentId;
+  final Future<String> Function() onTriggerSos;
+  final Future<String> Function() onResolveSos;
+  final Future<String> Function(String destinationLabel) onStartTrip;
 
   @override
   State<SosAndSafetyScreen> createState() => _SosAndSafetyScreenState();
@@ -15,18 +26,20 @@ class SosAndSafetyScreen extends StatefulWidget {
 class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
   Timer? _countdownTimer;
   int _countdown = 0;
-  bool _sosActive = false;
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   void _startCountdown() {
-    if (_sosActive || _countdown > 0) return;
+    if (widget.activeIncidentId != null || _countdown > 0) return;
     setState(() => _countdown = 3);
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
       if (_countdown <= 1) {
         t.cancel();
-        setState(() {
-          _countdown = 0;
-          _sosActive = true;
-        });
+        setState(() => _countdown = 0);
+        _toast(await widget.onTriggerSos());
       } else {
         setState(() => _countdown--);
       }
@@ -59,11 +72,12 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sosActive = widget.activeIncidentId != null;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Card(
-          color: _sosActive ? const Color(0xFF991B1B) : const Color(0xFFDC2626),
+          color: sosActive ? const Color(0xFF991B1B) : const Color(0xFFDC2626),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -72,7 +86,7 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
                 const Icon(Icons.sos, color: Colors.white, size: 56),
                 const SizedBox(height: 8),
                 Text(
-                  _sosActive
+                  sosActive
                       ? 'SOS ALERT ACTIVE'
                       : _countdown > 0
                           ? 'Sending SOS in $_countdown...'
@@ -80,16 +94,18 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
                   style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Overrides paused sharing automatically & alerts your circle.',
+                Text(
+                  sosActive
+                      ? 'Incident: ${widget.activeIncidentId!.substring(0, 8)}…'
+                      : 'Overrides paused sharing & alerts your circle (Idempotent API).',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
                 const SizedBox(height: 16),
-                if (_sosActive)
+                if (sosActive)
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.green.shade800),
-                    onPressed: () => setState(() => _sosActive = false),
+                    onPressed: () async => _toast(await widget.onResolveSos()),
                     child: const Text("I'm Safe — Resolve SOS"),
                   )
                 else if (_countdown > 0)
@@ -112,19 +128,11 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _openDialer('112'),
-                icon: const Icon(Icons.call),
-                label: const Text('Call 112'),
-              ),
+              child: OutlinedButton.icon(onPressed: () => _openDialer('112'), icon: const Icon(Icons.call), label: const Text('Call 112')),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _assistedSms,
-                icon: const Icon(Icons.sms),
-                label: const Text('Assisted SMS'),
-              ),
+              child: OutlinedButton.icon(onPressed: _assistedSms, icon: const Icon(Icons.sms), label: const Text('Assisted SMS')),
             ),
           ],
         ),
@@ -133,19 +141,14 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
           child: ListTile(
             leading: const Icon(Icons.directions_walk, color: Color(0xFF0F766E)),
             title: const Text('Walk With Me (Live Trip — Pro)'),
-            subtitle: const Text('Foreground live tracking until ETA arrival'),
+            subtitle: const Text('Starts live trip session with ETA overdue alert'),
             trailing: ElevatedButton(
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Starts POST /v1/trips/start foreground session.')),
-                );
-              },
+              onPressed: () async => _toast(await widget.onStartTrip('Home')),
               child: const Text('Start'),
             ),
           ),
         ),
         const SizedBox(height: 12),
-        // Zero-cost offline value-add: Emergency Medical Card
         const Card(
           child: Padding(
             padding: EdgeInsets.all(16),
@@ -161,11 +164,7 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        Text(
-          widget.strings.emergencyDisclaimer,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-        ),
+        Text(widget.strings.emergencyDisclaimer, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
       ],
     );
   }

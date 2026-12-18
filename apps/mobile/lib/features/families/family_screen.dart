@@ -1,20 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../home/home_dashboard_screen.dart';
 
 class FamilyScreen extends StatefulWidget {
-  const FamilyScreen({super.key});
+  const FamilyScreen({
+    super.key,
+    required this.activeFamily,
+    required this.onCreateFamily,
+    required this.onJoinFamily,
+    required this.onCreateGuestPass,
+    required this.onLeaveFamily,
+  });
+
+  final FamilySummary? activeFamily;
+  final Future<String> Function(String name) onCreateFamily;
+  final Future<String> Function(String inviteCode) onJoinFamily;
+  final Future<String> Function(String guestUserId) onCreateGuestPass;
+  final Future<String> Function() onLeaveFamily;
 
   @override
   State<FamilyScreen> createState() => _FamilyScreenState();
 }
 
 class _FamilyScreenState extends State<FamilyScreen> {
+  final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _inviteCtrl = TextEditingController();
-  final String _inviteCode = 'HMP-INSHARMA';
+  final TextEditingController _guestCtrl = TextEditingController();
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   Future<void> _shareViaWhatsApp() async {
+    final code = widget.activeFamily?.inviteCode ?? 'HMP-XXXXXXXX';
     final text = Uri.encodeComponent(
-      'Join our private HomePulse family circle (no ads, mutual check-ins)! Invite code: $_inviteCode',
+      'Join our private HomePulse family circle (no ads, mutual check-ins)! Invite code: $code',
     );
     final uri = Uri.parse('https://wa.me/?text=$text');
     if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -22,12 +43,15 @@ class _FamilyScreenState extends State<FamilyScreen> {
 
   @override
   void dispose() {
+    _nameCtrl.dispose();
     _inviteCtrl.dispose();
+    _guestCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final code = widget.activeFamily?.inviteCode ?? '—';
     return Scaffold(
       appBar: AppBar(title: const Text('Families & Invites')),
       body: ListView(
@@ -42,7 +66,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
                 children: [
                   const Text('Invite Parents in 1 Tap', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 6),
-                  Text('8-char secure code (24h expiry, owner approval required): $_inviteCode'),
+                  Text('Active code (24h expiry, owner approval): $code'),
                   const SizedBox(height: 12),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
@@ -54,7 +78,34 @@ class _FamilyScreenState extends State<FamilyScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Create New Family Circle', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(hintText: 'e.g., Sharma Family', border: OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton(
+                    onPressed: () async {
+                      if (_nameCtrl.text.trim().isEmpty) return;
+                      final res = await widget.onCreateFamily(_nameCtrl.text.trim());
+                      _nameCtrl.clear();
+                      _toast(res);
+                    },
+                    child: const Text('Create Circle (Live API)'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -65,18 +116,15 @@ class _FamilyScreenState extends State<FamilyScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: _inviteCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'HMP-XXXXXXXX',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
+                    decoration: const InputDecoration(hintText: 'HMP-XXXXXXXX', border: OutlineInputBorder(), isDense: true),
                   ),
                   const SizedBox(height: 8),
                   ElevatedButton(
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Join request sent — waiting for family owner approval.')),
-                      );
+                    onPressed: () async {
+                      if (_inviteCtrl.text.trim().isEmpty) return;
+                      final res = await widget.onJoinFamily(_inviteCtrl.text.trim());
+                      _inviteCtrl.clear();
+                      _toast(res);
                     },
                     child: const Text('Send Join Request'),
                   ),
@@ -84,30 +132,37 @@ class _FamilyScreenState extends State<FamilyScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.badge_outlined, color: Color(0xFF0F766E)),
-              title: const Text('Issue 24h Guest Pass'),
-              subtitle: const Text('Read-only temporary access (auto-expires after 24 hours)'),
-              trailing: TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('24h Guest Pass endpoint: POST /v1/families/:id/guest-pass')),
-                  );
-                },
-                child: const Text('Create'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Issue 24h Guest Pass', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _guestCtrl,
+                    decoration: const InputDecoration(hintText: 'Guest User UUID', border: OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () async {
+                      if (_guestCtrl.text.trim().isEmpty) return;
+                      final res = await widget.onCreateGuestPass(_guestCtrl.text.trim());
+                      _guestCtrl.clear();
+                      _toast(res);
+                    },
+                    child: const Text('Grant 24h Guest Pass'),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Adults can leave any circle freely without admin approval.')),
-              );
-            },
+            onPressed: () async => _toast(await widget.onLeaveFamily()),
             icon: const Icon(Icons.logout),
             label: const Text('Leave Current Circle'),
           ),

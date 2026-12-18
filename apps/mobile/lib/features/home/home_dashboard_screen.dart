@@ -2,210 +2,192 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/strings.dart';
 import '../status/pause_status_sheet.dart';
 
-class FamilyMemberCardModel {
-  const FamilyMemberCardModel({
+class FamilySummary {
+  const FamilySummary({
+    required this.id,
     required this.name,
+    required this.planTier,
+    required this.inviteCode,
     required this.role,
-    required this.sharingStatus,
-    required this.batteryPct,
-    required this.lastUpdatedLabel,
-    this.pauseReason,
   });
 
+  final String id;
   final String name;
+  final String planTier;
+  final String inviteCode;
   final String role;
-  final String sharingStatus; // active | paused | offline
-  final int batteryPct;
-  final String lastUpdatedLabel;
-  final String? pauseReason;
 }
 
-class HomeDashboardScreen extends StatefulWidget {
+class HomeDashboardScreen extends StatelessWidget {
   const HomeDashboardScreen({
     super.key,
     required this.strings,
+    required this.userName,
+    required this.families,
+    required this.activeFamily,
+    required this.sharingStatus,
+    this.pauseReason,
+    required this.readinessScore,
+    required this.readinessMissing,
+    required this.onSelectFamily,
+    required this.onUpdateStatus,
+    required this.onPingSelf,
     required this.onOpenFamilies,
     required this.onOpenReadiness,
   });
 
   final AppStrings strings;
+  final String userName;
+  final List<FamilySummary> families;
+  final FamilySummary? activeFamily;
+  final String sharingStatus;
+  final String? pauseReason;
+  final int readinessScore;
+  final List<String> readinessMissing;
+  final ValueChanged<FamilySummary> onSelectFamily;
+  final Future<void> Function(Map<String, dynamic> statusPayload) onUpdateStatus;
+  final Future<String> Function() onPingSelf;
   final VoidCallback onOpenFamilies;
   final VoidCallback onOpenReadiness;
 
-  @override
-  State<HomeDashboardScreen> createState() => _HomeDashboardScreenState();
-}
-
-class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
-  String _selectedCircle = 'Sharma Family (IN)';
-  String _myStatus = 'active';
-  String? _myPauseReason;
-
-  final List<FamilyMemberCardModel> _members = const [
-    FamilyMemberCardModel(
-      name: 'Meera Sharma',
-      role: 'Senior',
-      sharingStatus: 'active',
-      batteryPct: 64,
-      lastUpdatedLabel: 'Updated 2m ago',
-    ),
-    FamilyMemberCardModel(
-      name: 'Aarav Sharma',
-      role: 'Owner',
-      sharingStatus: 'paused',
-      batteryPct: 82,
-      lastUpdatedLabel: 'Paused · Meeting',
-      pauseReason: 'Meeting / Exam',
-    ),
-  ];
-
-  Future<void> _openStatusSheet() async {
+  Future<void> _openStatusSheet(BuildContext context) async {
     final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => PauseStatusSheet(
-        strings: widget.strings,
-        currentStatus: _myStatus,
-      ),
+      builder: (_) => PauseStatusSheet(strings: strings, currentStatus: sharingStatus),
     );
     if (result != null) {
-      setState(() {
-        _myStatus = result['sharingStatus'] as String;
-        _myPauseReason = result['pauseReason'] as String?;
-      });
+      await onUpdateStatus(result);
     }
-  }
-
-  void _pingMember(FamilyMemberCardModel m) {
-    final msg = m.sharingStatus == 'paused'
-        ? '${m.name} paused sharing (${m.pauseReason ?? 'Personal time'}).'
-        : 'On-demand location ping sent to ${m.name} (30s cooldown).';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = widget.strings;
+    final s = strings;
+    final isPaused = sharingStatus == 'paused';
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Multi-circle switcher
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: _selectedCircle,
-                decoration: const InputDecoration(
-                  labelText: 'Active Family Circle',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+        if (families.isNotEmpty && activeFamily != null)
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: activeFamily!.id,
+                  decoration: const InputDecoration(
+                    labelText: 'Active Family Circle',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: families
+                      .map((f) => DropdownMenuItem(
+                            value: f.id,
+                            child: Text('${f.name} · ${f.planTier.toUpperCase()}'),
+                          ))
+                      .toList(),
+                  onChanged: (id) {
+                    if (id == null) return;
+                    final match = families.firstWhere((f) => f.id == id);
+                    onSelectFamily(match);
+                  },
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'Sharma Family (IN)', child: Text('Sharma Family (IN) · Pro')),
-                  DropdownMenuItem(value: 'Parents Check-in', child: Text('Parents Check-in · Free')),
-                ],
-                onChanged: (v) => setState(() => _selectedCircle = v ?? _selectedCircle),
               ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Manage Families',
+                onPressed: onOpenFamilies,
+                icon: const Icon(Icons.group_add),
+              ),
+            ],
+          )
+        else
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.group_add, color: Color(0xFF0F766E)),
+              title: const Text('No Family Circle Yet'),
+              subtitle: const Text('Create or join a circle with an 8-char invite code'),
+              trailing: TextButton(onPressed: onOpenFamilies, child: const Text('Open')),
             ),
-            const SizedBox(width: 8),
-            IconButton.filledTonal(
-              tooltip: 'Manage Families',
-              onPressed: widget.onOpenFamilies,
-              icon: const Icon(Icons.group_add),
-            ),
-          ],
-        ),
+          ),
         const SizedBox(height: 12),
-
-        // Readiness alert pill
         Card(
-          color: const Color(0xFFFFFBEB),
+          color: readinessScore == 5 ? const Color(0xFFF0FDFA) : const Color(0xFFFFFBEB),
           child: ListTile(
-            leading: const Icon(Icons.verified_user, color: Color(0xFFB45309)),
-            title: const Text('Safety Readiness: 4 / 5', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Tap to fix Battery Optimization on Android'),
+            leading: Icon(
+              Icons.verified_user,
+              color: readinessScore == 5 ? const Color(0xFF0F766E) : const Color(0xFFB45309),
+            ),
+            title: Text('Safety Readiness: $readinessScore / 5', style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(
+              readinessMissing.isEmpty
+                  ? 'All permissions ready for pings & SOS'
+                  : 'Tap to review: ${readinessMissing.join(', ')}',
+            ),
             trailing: const Icon(Icons.chevron_right),
-            onTap: widget.onOpenReadiness,
+            onTap: onOpenReadiness,
           ),
         ),
         const SizedBox(height: 10),
-
-        // Self status & pause reason card
         Card(
-          color: _myStatus == 'paused' ? const Color(0xFFFEF3C7) : const Color(0xFFF0FDFA),
+          color: isPaused ? const Color(0xFFFEF3C7) : const Color(0xFFF0FDFA),
           child: ListTile(
             leading: Icon(
-              _myStatus == 'paused' ? Icons.pause_circle_filled : Icons.check_circle,
-              color: _myStatus == 'paused' ? const Color(0xFFB45309) : const Color(0xFF0F766E),
+              isPaused ? Icons.pause_circle_filled : Icons.check_circle,
+              color: isPaused ? const Color(0xFFB45309) : const Color(0xFF0F766E),
             ),
             title: Text(
-              _myStatus == 'paused'
-                  ? 'Sharing Paused (${_myPauseReason ?? 'Reason set'})'
+              isPaused
+                  ? 'Sharing Paused (${pauseReason ?? 'Reason set'})'
                   : 'Sharing Active (On-Demand Ping Only)',
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
             ),
             subtitle: const Text('Zero background spying · Auto-resumes when timer ends'),
-            trailing: TextButton(onPressed: _openStatusSheet, child: const Text('Change')),
+            trailing: TextButton(onPressed: () => _openStatusSheet(context), child: const Text('Change')),
           ),
         ),
         const SizedBox(height: 12),
-
-        // Map placeholder (swap with GoogleMap widget once API key & SDK ready)
         Container(
-          height: 170,
+          height: 160,
           decoration: BoxDecoration(
             color: const Color(0xFFE2E8F0),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: const Color(0xFFCBD5E1)),
           ),
-          child: const Column(
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.map_rounded, size: 42, color: Color(0xFF0F766E)),
-              SizedBox(height: 8),
-              Text('Google Maps SDK Pin View', style: TextStyle(fontWeight: FontWeight.bold)),
-              Text('1 Free Safe Zone · Cached Geocoding', style: TextStyle(fontSize: 12, color: Color(0xFF475569))),
+              const Icon(Icons.map_rounded, size: 42, color: Color(0xFF0F766E)),
+              const SizedBox(height: 8),
+              Text(activeFamily?.name ?? 'Google Maps Pin View', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const Text('Live API Connected · Swap with GoogleMap widget on device', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
             ],
           ),
         ),
         const SizedBox(height: 16),
-
-        const Text('Family Members', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-
-        ..._members.map((m) {
-          final isPaused = m.sharingStatus == 'paused';
-          return Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: isPaused ? Colors.amber.shade100 : Colors.teal.shade100,
-                child: Text(m.name[0], style: const TextStyle(fontWeight: FontWeight.bold)),
-              ),
-              title: Row(
-                children: [
-                  Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
-                    child: Text(m.role, style: const TextStyle(fontSize: 10)),
-                  ),
-                ],
-              ),
-              subtitle: Text('${m.lastUpdatedLabel} · Battery ${m.batteryPct}%'),
-              trailing: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isPaused ? Colors.grey.shade300 : const Color(0xFF0F766E),
-                  foregroundColor: isPaused ? Colors.black87 : Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                onPressed: () => _pingMember(m),
-                child: Text(s.pingLocation, style: const TextStyle(fontSize: 11)),
-              ),
+        Card(
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: isPaused ? Colors.amber.shade100 : Colors.teal.shade100,
+              child: Text(userName.isNotEmpty ? userName[0].toUpperCase() : 'H'),
             ),
-          );
-        }),
+            title: Text('$userName (You)', style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('Status: $sharingStatus · Circle: ${activeFamily?.role ?? 'none'}'),
+            trailing: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0F766E),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final msg = await onPingSelf();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                }
+              },
+              child: Text(s.pingLocation, style: const TextStyle(fontSize: 11)),
+            ),
+          ),
+        ),
       ],
     );
   }

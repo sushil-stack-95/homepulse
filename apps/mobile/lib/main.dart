@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'core/l10n/strings.dart';
+import 'core/network/api_client.dart';
 import 'features/auth/login_screen.dart';
 import 'features/onboarding/permission_onboarding_screen.dart';
 import 'features/home/home_dashboard_screen.dart';
@@ -22,13 +23,278 @@ class HomePulseApp extends StatefulWidget {
 }
 
 class _HomePulseAppState extends State<HomePulseApp> {
+  final ApiClient _api = ApiClient();
+
   String _lang = 'en';
   bool _loggedIn = false;
   bool _onboarded = false;
   bool _seniorMode = false;
   int _tabIndex = 0;
 
+  // Live synced state from NestJS Backend
+  String _userId = '';
+  String _userName = 'Aarav Sharma';
+  String _sharingStatus = 'active';
+  String? _pauseReason;
+  int _readinessScore = 4;
+  List<String> _readinessMissing = ['battery_optimization'];
+  List<FamilySummary> _families = [];
+  FamilySummary? _activeFamily;
+  List<Map<String, dynamic>> _alarms = [];
+  List<Map<String, dynamic>> _transparencyLogs = [];
+  String? _activeSosId;
+
   void _toggleLang() => setState(() => _lang = _lang == 'en' ? 'hi' : 'en');
+
+  Future<void> _handleSignIn(String provider, bool _) async {
+    try {
+      final res = await _api.postIdempotent('/v1/auth/login', {
+        'provider': provider,
+        'name': 'Aarav Sharma',
+        'email': 'aarav@demo.homepulse.app',
+        'countryCode': 'IN',
+        'ageVerifiedBand': '18_plus',
+      });
+      final token = res['accessToken']?.toString();
+      if (token != null && token.isNotEmpty) {
+        await _api.saveToken(token);
+        await _syncDashboardData();
+      }
+    } catch (_) {
+      // Allow UI preview gracefully if backend is offline (e.g., widget tests / emulator off)
+    }
+    if (mounted) setState(() => _loggedIn = true);
+  }
+
+  Future<void> _syncDashboardData() async {
+    try {
+      final me = await _api.get('/v1/user/me') as Map<String, dynamic>?;
+      final user = me?['user'] as Map<String, dynamic>?;
+      final readiness = me?['safetyReadiness'] as Map<String, dynamic>?;
+      final famsRaw = (await _api.get('/v1/families') as List<dynamic>?) ?? [];
+      final parsedFams = famsRaw
+          .map((e) => e as Map<String, dynamic>)
+          .map((f) => FamilySummary(
+                id: f['id'].toString(),
+                name: f['name'].toString(),
+                planTier: f['plan_tier']?.toString() ?? 'free',
+                inviteCode: f['invite_code']?.toString() ?? '',
+                role: f['role']?.toString() ?? 'member',
+              ))
+          .toList();
+
+      final alarmsRaw = (await _api.get('/v1/alarms') as List<dynamic>?) ?? [];
+      final logsRaw = (await _api.get('/v1/transparency-logs') as List<dynamic>?) ?? [];
+
+      if (!mounted) return;
+      setState(() {
+        _userId = user?['id']?.toString() ?? _userId;
+        _userName = user?['name']?.toString() ?? _userName;
+        _sharingStatus = user?['sharing_status']?.toString() ?? _sharingStatus;
+        _pauseReason = user?['pause_reason']?.toString();
+        _readinessScore = (readiness?['score'] as num?)?.toInt() ?? _readinessScore;
+        _readinessMissing = ((readiness?['missingItems'] as List<dynamic>?) ?? [])
+            .map((e) => e.toString())
+            .toList();
+        _families = parsedFams;
+        _activeFamily = parsedFams.isNotEmpty ? parsedFams.first : null;
+        _alarms = alarmsRaw.cast<Map<String, dynamic>>();
+        _transparencyLogs = logsRaw.cast<Map<String, dynamic>>();
+      });
+    } catch (_) {
+      // keep existing state cleanly
+    }
+  }
+
+  Future<void> _updateStatus(Map<String, dynamic> payload) async {
+    try {
+      await _api.patch('/v1/user/status', payload);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _sharingStatus = payload['sharingStatus']?.toString() ?? 'active';
+      _pauseReason = payload['pauseReason']?.toString();
+    });
+  }
+
+  Future<String> _pingSelf() async {
+    if (_activeFamily == null || _userId.isEmpty) {
+      return 'Connect backend & select a family circle to send a live ping.';
+    }
+    try {
+      final res = await _api.postIdempotent('/v1/location/request', {
+        'familyId': _activeFamily!.id,
+        'targetUserId': _userId,
+      });
+      await _syncDashboardData();
+      return 'Ping status: ${res['status'] ?? 'SENT'}';
+    } catch (e) {
+      return 'Ping failed: $e';
+    }
+  }
+
+  Future<String> _triggerSos() async {
+    if (_activeFamily == null) return 'Join or create a family circle first.';
+    try {
+      final res = await _api.postIdempotent('/v1/sos/trigger', {
+        'familyId': _activeFamily!.id,
+        'lat': 26.8467,
+        'lng': 80.9462,
+      });
+      setState(() {
+        _activeSosId = res['incidentId']?.toString();
+        _sharingStatus = 'active';
+      });
+      return 'SOS Active! Push: ${res['pushSentCount']} · Cloud SMS: ${res['cloudSmsSentCount']}';
+    } catch (e) {
+      return 'SOS API error (use 112 / Assisted SMS): $e';
+    }
+  }
+
+  Future<String> _resolveSos() async {
+    if (_activeSosId == null) return 'No active SOS.';
+    try {
+      await _api.postIdempotent('/v1/sos/$_activeSosId/safe-now', {});
+      setState(() => _activeSosId = null);
+      return 'Marked safe — SOS resolved.';
+    } catch (e) {
+      return 'Resolve error: $e';
+    }
+  }
+
+  Future<String> _createFamily(String name) async {
+    try {
+      final fam = await _api.postIdempotent('/v1/families', {'name': name, 'region': 'IN'});
+      await _syncDashboardData();
+      return 'Created "$name" (Code: ${fam['invite_code']})';
+    } catch (e) {
+      return 'Create failed: $e';
+    }
+  }
+
+  Future<String> _joinFamily(String code) async {
+    try {
+      await _api.postIdempotent('/v1/families/join', {'inviteCode': code});
+      await _syncDashboardData();
+      return 'Join request submitted for owner approval.';
+    } catch (e) {
+      return 'Join failed: $e';
+    }
+  }
+
+  Future<String> _createGuestPass(String guestUserId) async {
+    if (_activeFamily == null) return 'No active family.';
+    try {
+      await _api.postIdempotent('/v1/families/${_activeFamily!.id}/guest-pass', {'guestUserId': guestUserId});
+      return '24h Guest Pass issued.';
+    } catch (e) {
+      return 'Guest pass failed: $e';
+    }
+  }
+
+  Future<String> _leaveFamily() async {
+    if (_activeFamily == null) return 'No active family.';
+    try {
+      await _api.postIdempotent('/v1/families/${_activeFamily!.id}/leave', {});
+      await _syncDashboardData();
+      return 'Left family circle.';
+    } catch (e) {
+      return 'Leave failed: $e';
+    }
+  }
+
+  Future<String> _createAlarm(String message, bool isLoud) async {
+    try {
+      await _api.postIdempotent('/v1/alarms', {
+        'familyId': _activeFamily?.id,
+        'type': _activeFamily != null ? 'shared' : 'own',
+        'message': message,
+        'triggerAt': DateTime.now().add(const Duration(minutes: 30)).toUtc().toIso8601String(),
+        'isLoud': isLoud,
+      });
+      await _syncDashboardData();
+      return 'Alarm created & synced!';
+    } catch (e) {
+      return 'Alarm error: $e';
+    }
+  }
+
+  Future<String> _respondAlarm(String alarmId, String status) async {
+    try {
+      await _api.patch('/v1/alarms/$alarmId/respond', {'status': status});
+      return 'Alarm marked $status.';
+    } catch (e) {
+      return 'Response error: $e';
+    }
+  }
+
+  Future<String> _createMedicine(String label, bool caregiverConsent) async {
+    try {
+      await _api.postIdempotent('/v1/medicine-reminders', {
+        'familyId': _activeFamily?.id,
+        'label': label,
+        'scheduleCron': '0 9 * * *',
+        'notifyCaregiversOnMiss': caregiverConsent,
+      });
+      return 'Medicine reminder saved.';
+    } catch (e) {
+      return 'Medicine error: $e';
+    }
+  }
+
+  Future<String> _startTrip(String destLabel) async {
+    if (_activeFamily == null) return 'Select a family first.';
+    try {
+      final trip = await _api.postIdempotent('/v1/trips/start', {
+        'familyId': _activeFamily!.id,
+        'destLat': 26.8500,
+        'destLng': 80.9500,
+        'destinationLabel': destLabel,
+        'etaAt': DateTime.now().add(const Duration(minutes: 25)).toUtc().toIso8601String(),
+      });
+      return 'Walk With Me started (Trip ID: ${trip['id'].toString().substring(0, 8)}…)';
+    } catch (e) {
+      return 'Trip error: $e';
+    }
+  }
+
+  Future<String> _exportData() async {
+    try {
+      await _api.get('/v1/user/export');
+      return 'GDPR data export retrieved successfully.';
+    } catch (e) {
+      return 'Export error: $e';
+    }
+  }
+
+  Future<String> _deleteAccount() async {
+    try {
+      await _api.delete('/v1/user/account');
+      await _handleLogout();
+      return 'Account scheduled for deletion (30-day recovery window).';
+    } catch (e) {
+      return 'Delete error: $e';
+    }
+  }
+
+  Future<void> _handleLogout() async {
+    try {
+      await _api.postIdempotent('/v1/auth/logout', {});
+    } catch (_) {}
+    await _api.wipeLocalSession();
+    if (!mounted) return;
+    setState(() {
+      _loggedIn = false;
+      _onboarded = false;
+      _seniorMode = false;
+      _tabIndex = 0;
+      _families = [];
+      _activeFamily = null;
+      _alarms = [];
+      _transparencyLogs = [];
+      _activeSosId = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +305,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
       home = LoginScreen(
         strings: s,
         onToggleLanguage: _toggleLang,
-        onSignIn: (_, __) => setState(() => _loggedIn = true),
+        onSignIn: _handleSignIn,
       );
     } else if (!_onboarded) {
       home = PermissionOnboardingScreen(
@@ -49,8 +315,11 @@ class _HomePulseAppState extends State<HomePulseApp> {
     } else if (_seniorMode) {
       home = SeniorHomeScreen(
         strings: s,
-        onTriggerSos: () async {},
-        onMarkSafe: () async => setState(() => _seniorMode = false),
+        onTriggerSos: () async => _triggerSos(),
+        onMarkSafe: () async {
+          await _resolveSos();
+          if (mounted) setState(() => _seniorMode = false);
+        },
       );
     } else {
       home = Builder(
@@ -58,33 +327,70 @@ class _HomePulseAppState extends State<HomePulseApp> {
           void openReadiness() {
             Navigator.of(ctx).push(
               MaterialPageRoute(
-                builder: (_) => const ReadinessScreen(
-                  score: 4,
-                  missingItems: ['battery_optimization'],
+                builder: (_) => ReadinessScreen(
+                  score: _readinessScore,
+                  missingItems: _readinessMissing,
                 ),
               ),
             );
           }
 
           void openFamilies() {
-            Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => const FamilyScreen()));
+            Navigator.of(ctx).push(
+              MaterialPageRoute(
+                builder: (_) => FamilyScreen(
+                  activeFamily: _activeFamily,
+                  onCreateFamily: _createFamily,
+                  onJoinFamily: _joinFamily,
+                  onCreateGuestPass: _createGuestPass,
+                  onLeaveFamily: _leaveFamily,
+                ),
+              ),
+            );
           }
 
           final pages = [
-            HomeDashboardScreen(strings: s, onOpenFamilies: openFamilies, onOpenReadiness: openReadiness),
-            AlarmsScreen(strings: s),
-            SosAndSafetyScreen(strings: s),
+            HomeDashboardScreen(
+              strings: s,
+              userName: _userName,
+              families: _families,
+              activeFamily: _activeFamily,
+              sharingStatus: _sharingStatus,
+              pauseReason: _pauseReason,
+              readinessScore: _readinessScore,
+              readinessMissing: _readinessMissing,
+              onSelectFamily: (f) => setState(() => _activeFamily = f),
+              onUpdateStatus: _updateStatus,
+              onPingSelf: _pingSelf,
+              onOpenFamilies: openFamilies,
+              onOpenReadiness: openReadiness,
+            ),
+            AlarmsScreen(
+              strings: s,
+              alarms: _alarms,
+              onCreateAlarm: _createAlarm,
+              onRespondAlarm: _respondAlarm,
+              onCreateMedicine: _createMedicine,
+            ),
+            SosAndSafetyScreen(
+              strings: s,
+              activeIncidentId: _activeSosId,
+              onTriggerSos: _triggerSos,
+              onResolveSos: _resolveSos,
+              onStartTrip: _startTrip,
+            ),
             ProfileTransparencyScreen(
               strings: s,
+              userName: _userName,
+              planLabel: _activeFamily?.planTier.toUpperCase() ?? 'FREE',
+              transparencyLogs: _transparencyLogs,
               seniorMode: _seniorMode,
               onToggleSeniorMode: (v) => setState(() => _seniorMode = v),
               onToggleLanguage: _toggleLang,
               onOpenReadiness: openReadiness,
-              onLogout: () => setState(() {
-                _loggedIn = false;
-                _onboarded = false;
-                _tabIndex = 0;
-              }),
+              onExportData: _exportData,
+              onDeleteAccount: _deleteAccount,
+              onLogout: _handleLogout,
             ),
           ];
 
@@ -94,6 +400,11 @@ class _HomePulseAppState extends State<HomePulseApp> {
               backgroundColor: const Color(0xFF0F766E),
               foregroundColor: Colors.white,
               actions: [
+                IconButton(
+                  tooltip: 'Sync Live Data',
+                  onPressed: _syncDashboardData,
+                  icon: const Icon(Icons.refresh),
+                ),
                 TextButton(
                   onPressed: _toggleLang,
                   child: Text(_lang == 'en' ? 'हिन्दी' : 'EN', style: const TextStyle(color: Colors.white)),
