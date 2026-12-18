@@ -176,6 +176,47 @@ export class LocationController {
     return { updated: true, capturedAt: new Date().toISOString() };
   }
 
+  @Get('location/history')
+  async getLocationHistory(
+    @Req() req: AuthenticatedRequest,
+    @Query('familyId') familyId: string,
+    @Query('targetUserId') targetUserId: string,
+  ) {
+    const viewerId = req.consumer!.sub;
+    const famRes = await this.db.query<{ plan_tier: 'free' | 'plus' | 'pro' }>(
+      `SELECT f.plan_tier FROM families f
+       JOIN family_members fm ON fm.family_id = f.id
+       WHERE f.id = $1 AND fm.user_id = $2 AND fm.membership_status = 'active'`,
+      [familyId, viewerId],
+    );
+    if (!famRes.rows[0]) throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not a member of this family.' });
+
+    const tier = famRes.rows[0].plan_tier;
+    if (tier === 'free') {
+      throw new ForbiddenException({
+        code: 'UPGRADE_REQUIRED',
+        message: 'Location history requires Plus (7 days) or Pro (30 days).',
+      });
+    }
+    const days = tier === 'pro' ? 30 : 7;
+
+    await this.db.query(
+      `INSERT INTO transparency_logs (family_id, viewer_user_id, target_user_id, action, expires_at)
+       VALUES ($1, $2, $3, 'history_viewed', now() + interval '30 days')`,
+      [familyId, viewerId, targetUserId],
+    );
+
+    const { rows } = await this.db.query(
+      `SELECT id, ST_Y(point::geometry) AS lat, ST_X(point::geometry) AS lng,
+              accuracy_m, battery_pct, source, captured_at
+       FROM location_history
+       WHERE user_id = $1 AND captured_at >= now() - ($2 || ' days')::interval
+       ORDER BY captured_at DESC LIMIT 200`,
+      [targetUserId, days],
+    );
+    return { tier, retentionDays: days, points: rows };
+  }
+
   @Get('transparency-logs')
   async getTransparencyLogs(@Req() req: AuthenticatedRequest) {
     const { rows } = await this.db.query(

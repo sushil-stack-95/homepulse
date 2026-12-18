@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, Search, UserCheck, UserMinus, UserX } from 'lucide-react';
+import { Eye, Info, Search, UserCheck, UserMinus, UserX, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 interface AdminUserRow {
@@ -16,12 +16,33 @@ interface AdminUserRow {
   createdAt: string;
 }
 
+interface UserDetail {
+  id: string;
+  name: string;
+  accountStatus: string;
+  sharingStatus: string;
+  batteryPct: number | null;
+  safetyReadiness: { score: number; maxScore: number; status: string; missingItems: string[] };
+  families: { id: string; name: string; plan_tier: string; role: string; membership_status: string }[];
+  devices: { id: string; platform: string; manufacturer: string | null; os_version: string | null; app_version: string | null }[];
+}
+
 export default function UsersPage() {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ id: string; email: string | null; phone: string | null } | null>(null);
+  const [detail, setDetail] = useState<UserDetail | null>(null);
+
+  async function openDetail(id: string) {
+    try {
+      const data = await apiFetch<UserDetail>(`/v1/admin/users/${id}`);
+      setDetail(data);
+    } catch (err) {
+      setFeedback((err as Error).message);
+    }
+  }
 
   const load = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -178,6 +199,13 @@ export default function UsersPage() {
                   <td className="px-3 py-3 text-right whitespace-nowrap">
                     <div className="inline-flex gap-1.5">
                       <button
+                        title="Readiness & Details (No GPS)"
+                        onClick={() => openDetail(u.id)}
+                        className="rounded border border-teal-200 p-1.5 text-teal-700 hover:bg-teal-50"
+                      >
+                        <Info className="h-3.5 w-3.5" />
+                      </button>
+                      <button
                         title="Reveal PII (logged)"
                         onClick={() => revealPii(u.id)}
                         className="rounded border border-slate-200 p-1.5 hover:bg-slate-100"
@@ -213,6 +241,43 @@ export default function UsersPage() {
           </tbody>
         </table>
       </div>
+
+      {detail && (
+        <div className="rounded-xl border border-teal-200 bg-white p-5 shadow-md space-y-4">
+          <div className="flex items-start justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">{detail.name} — Safety Readiness (No GPS)</h2>
+              <p className="text-xs text-slate-500">Status: {detail.accountStatus} · Sharing: {detail.sharingStatus} · Battery: {detail.batteryPct ?? '—'}%</p>
+            </div>
+            <button onClick={() => setDetail(null)} className="rounded p-1 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3 text-xs">
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="font-semibold text-slate-700">Readiness Score</div>
+              <div className="mt-1 text-2xl font-bold text-teal-700">{detail.safetyReadiness.score}/{detail.safetyReadiness.maxScore}</div>
+              <div className="mt-1 text-slate-500">
+                {detail.safetyReadiness.missingItems.length ? `Missing: ${detail.safetyReadiness.missingItems.join(', ')}` : 'All checks OK'}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="font-semibold text-slate-700">Multi-Circle Memberships ({detail.families.length})</div>
+              <ul className="mt-1 space-y-1 text-slate-600">
+                {detail.families.map((f) => (
+                  <li key={f.id}>{f.name} — <span className="uppercase">{f.role}</span> ({f.plan_tier})</li>
+                ))}
+              </ul>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="font-semibold text-slate-700">Active Devices ({detail.devices.length})</div>
+              <ul className="mt-1 space-y-1 text-slate-600">
+                {detail.devices.length ? detail.devices.map((d) => (
+                  <li key={d.id}>{d.platform} · {d.manufacturer ?? 'Unknown'} {d.os_version ?? ''}</li>
+                )) : <li className="text-slate-400">No device registered yet</li>}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

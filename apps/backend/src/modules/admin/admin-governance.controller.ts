@@ -12,9 +12,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsString } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsString, MinLength } from 'class-validator';
 import { DatabaseService } from '../../infra/database.service';
+import { RedisService } from '../../infra/redis.service';
 import { AuditService } from '../audit/audit.service';
+import { encryptSecret, hashPassword } from '../../common/utils/crypto';
+import { buildOtpAuthUri, generateBase32Secret } from '../../common/utils/totp';
 import {
   AdminJwtGuard,
   AuthenticatedRequest,
@@ -35,6 +38,26 @@ class ToggleFlagDto {
   enabled!: boolean;
 }
 
+class CreateAdminUserDto {
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  fullName!: string;
+
+  @IsString()
+  @MinLength(12)
+  password!: string;
+
+  @IsIn(['super_admin', 'finance_admin', 'ops_admin', 'support_agent', 'compliance_dpo', 'readonly_analyst'])
+  roleKey!: string;
+}
+
+class UpdateAdminStatusDto {
+  @IsIn(['active', 'disabled'])
+  status!: 'active' | 'disabled';
+}
+
 @ApiTags('Admin Governance, Approvals, Audit & Flags')
 @ApiBearerAuth()
 @UseGuards(AdminJwtGuard, PermissionsGuard)
@@ -42,6 +65,7 @@ class ToggleFlagDto {
 export class AdminGovernanceController {
   constructor(
     private readonly db: DatabaseService,
+    private readonly redis: RedisService,
     private readonly audit: AuditService,
   ) {}
 
@@ -135,6 +159,89 @@ export class AdminGovernanceController {
        GROUP BY r.id ORDER BY r.key`,
     );
     return rows;
+  }
+
+  @RequirePermissions('rbac:manage_roles')
+  @Get('admins')
+  async listAdmins() {
+    const { rows } = await this.db.query(
+      `SELECT a.id, a.email, a.full_name, a.mfa_enabled, a.status, a.last_login_at, a.created_at,
+              COALESCE(array_agg(r.key ORDER BY r.key) FILTER (WHERE r.key IS NOT NULL), '{}') AS roles
+       FROM admin_users a
+       LEFT JOIN admin_user_roles aur ON aur.admin_user_id = a.id
+       LEFT JOIN roles r ON r.id = aur.role_id
+       GROUP BY a.id ORDER BY a.created_at DESC`,
+    );
+    return rows;
+  }
+
+  @RequirePermissions('rbac:manage_roles')
+  @Post('admins')
+  async createAdmin(@Req() req: AuthenticatedRequest, @Body() dto: CreateAdminUserDto) {
+    const roleRes = await this.db.query<{ id: string }>(`SELECT id FROM roles WHERE key = $1`, [dto.roleKey]);
+    if (!roleRes.rows[0]) throw new BadRequestException({ code: 'INVALID_ROLE', message: 'Role not found.' });
+
+    const totpSecret = generateBase32Secret();
+    const created = await this.db.withTransaction(async (client) => {
+      const { rows } = await client.query<{ id: string; email: string; full_name: string; status: string }>(
+        `INSERT INTO admin_users (email, full_name, password_hash, mfa_secret_enc, mfa_enabled, status)
+         VALUES ($1, $2, $3, $4, true, 'active')
+         RETURNING id, email, full_name, status`,
+        [dto.email.toLowerCase(), dto.fullName, hashPassword(dto.password), encryptSecret(totpSecret)],
+      );
+      await client.query(
+        `INSERT INTO admin_user_roles (admin_user_id, role_id, assigned_by) VALUES ($1, $2, $3)`,
+        [rows[0].id, roleRes.rows[0].id, req.admin!.sub],
+      );
+      await this.audit.log(
+        {
+          actorAdminId: req.admin!.sub,
+          actorRoleKeys: req.admin!.roles,
+          action: 'rbac.admin_created',
+          targetType: 'admin_user',
+          targetId: rows[0].id,
+          afterJson: { email: rows[0].email, role: dto.roleKey },
+          ipAddress: req.ip ?? null,
+        },
+        client,
+      );
+      return rows[0];
+    });
+
+    return {
+      ...created,
+      role: dto.roleKey,
+      totpSecret,
+      otpAuthUri: buildOtpAuthUri(created.email, totpSecret),
+    };
+  }
+
+  @RequirePermissions('rbac:manage_roles')
+  @Patch('admins/:id/status')
+  async updateAdminStatus(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() dto: UpdateAdminStatusDto,
+  ) {
+    if (id === req.admin!.sub && dto.status === 'disabled') {
+      throw new BadRequestException({ code: 'CANNOT_DISABLE_SELF', message: 'You cannot disable your own admin account.' });
+    }
+    const { rows } = await this.db.query(
+      `UPDATE admin_users SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, email, status`,
+      [id, dto.status],
+    );
+    if (!rows[0]) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Admin user not found.' });
+    if (dto.status === 'disabled') await this.redis.revokeAdminSessions(id);
+    await this.audit.log({
+      actorAdminId: req.admin!.sub,
+      actorRoleKeys: req.admin!.roles,
+      action: 'rbac.admin_status_updated',
+      targetType: 'admin_user',
+      targetId: id,
+      afterJson: { status: dto.status },
+      ipAddress: req.ip ?? null,
+    });
+    return rows[0];
   }
 
   @RequirePermissions('flags:manage')

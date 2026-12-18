@@ -63,6 +63,54 @@ class TriggerSosDto {
   lng?: number;
 }
 
+class CreateMedicineDto {
+  @IsOptional()
+  @IsString()
+  familyId?: string;
+
+  @IsString()
+  @MaxLength(120)
+  label!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  dosageNote?: string;
+
+  @IsString()
+  scheduleCron!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyCaregiversOnMiss?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  caregiverUserIds?: string[];
+}
+
+class StartTripDto {
+  @IsString()
+  familyId!: string;
+
+  @IsNumber()
+  destLat!: number;
+
+  @IsNumber()
+  destLng!: number;
+
+  @IsOptional()
+  @IsString()
+  destinationLabel?: string;
+
+  @IsString()
+  etaAt!: string;
+
+  @IsOptional()
+  @IsArray()
+  watcherUserIds?: string[];
+}
+
 @ApiTags('Consumer Safety & Alarms')
 @ApiBearerAuth()
 @UseGuards(ConsumerJwtGuard)
@@ -285,6 +333,96 @@ export class SafetyController {
       `UPDATE sos_incidents SET status = 'resolved', resolved_at = now(), acknowledged_by = $2
        WHERE id = $1 RETURNING id, status, resolved_at`,
       [incidentId, req.consumer!.sub],
+    );
+    return rows[0] ?? null;
+  }
+
+  @Post('sos/:id/acknowledge')
+  async acknowledgeSos(@Req() req: AuthenticatedRequest, @Param('id') incidentId: string) {
+    const { rows } = await this.db.query(
+      `UPDATE sos_incidents SET status = 'acknowledged', acknowledged_by = $2
+       WHERE id = $1 AND status = 'active' RETURNING id, status, acknowledged_by`,
+      [incidentId, req.consumer!.sub],
+    );
+    return rows[0] ?? null;
+  }
+
+  @Get('medicine-reminders')
+  async listMedicine(@Req() req: AuthenticatedRequest) {
+    const { rows } = await this.db.query(
+      `SELECT id, family_id, label, dosage_note, schedule_cron, timezone,
+              notify_caregivers_on_miss, grace_minutes, last_taken_at, is_active
+       FROM medicine_reminders WHERE user_id = $1 AND is_active = true ORDER BY created_at DESC`,
+      [req.consumer!.sub],
+    );
+    return rows;
+  }
+
+  @Post('medicine-reminders')
+  async createMedicine(@Req() req: AuthenticatedRequest, @Body() dto: CreateMedicineDto) {
+    const userId = req.consumer!.sub;
+    if (dto.notifyCaregiversOnMiss) {
+      await this.db.query(
+        `UPDATE users SET health_data_consent_at = COALESCE(health_data_consent_at, now()) WHERE id = $1`,
+        [userId],
+      );
+    }
+    const { rows } = await this.db.query(
+      `INSERT INTO medicine_reminders
+       (user_id, family_id, label, dosage_note, schedule_cron, notify_caregivers_on_miss, caregiver_user_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[])
+       RETURNING *`,
+      [
+        userId,
+        dto.familyId ?? null,
+        dto.label,
+        dto.dosageNote ?? null,
+        dto.scheduleCron,
+        dto.notifyCaregiversOnMiss ?? false,
+        dto.caregiverUserIds ?? [],
+      ],
+    );
+    return rows[0];
+  }
+
+  @Patch('medicine-reminders/:id/taken')
+  async markMedicineTaken(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
+    const { rows } = await this.db.query(
+      `UPDATE medicine_reminders SET last_taken_at = now(), updated_at = now()
+       WHERE id = $1 AND user_id = $2 RETURNING id, last_taken_at`,
+      [id, req.consumer!.sub],
+    );
+    return rows[0] ?? null;
+  }
+
+  @Get('trips')
+  async listTrips(@Req() req: AuthenticatedRequest, @Query('familyId') familyId: string) {
+    const { rows } = await this.db.query(
+      `SELECT id, user_id, destination_label, ST_Y(destination_point::geometry) AS dest_lat,
+              ST_X(destination_point::geometry) AS dest_lng, eta_at, status, started_at, ended_at
+       FROM live_trips WHERE family_id = $1 ORDER BY started_at DESC LIMIT 30`,
+      [familyId],
+    );
+    return rows;
+  }
+
+  @Post('trips/start')
+  async startTrip(@Req() req: AuthenticatedRequest, @Body() dto: StartTripDto) {
+    const { rows } = await this.db.query(
+      `INSERT INTO live_trips (family_id, user_id, watcher_user_ids, destination_point, destination_label, eta_at)
+       VALUES ($1, $2, $3::uuid[], ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography, $6, $7::timestamptz)
+       RETURNING id, family_id, destination_label, eta_at, status, started_at`,
+      [dto.familyId, req.consumer!.sub, dto.watcherUserIds ?? [], dto.destLat, dto.destLng, dto.destinationLabel ?? null, dto.etaAt],
+    );
+    return rows[0];
+  }
+
+  @Patch('trips/:id/complete')
+  async completeTrip(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
+    const { rows } = await this.db.query(
+      `UPDATE live_trips SET status = 'arrived', ended_at = now()
+       WHERE id = $1 AND user_id = $2 RETURNING id, status, ended_at`,
+      [id, req.consumer!.sub],
     );
     return rows[0] ?? null;
   }

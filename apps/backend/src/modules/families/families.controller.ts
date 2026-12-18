@@ -220,4 +220,26 @@ export class FamiliesController {
     );
     return { removed: true };
   }
+
+  @Post(':id/guest-pass')
+  async createGuestPass(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') familyId: string,
+    @Body() dto: { guestUserId: string },
+  ) {
+    const ownerRes = await this.db.query(
+      `SELECT 1 FROM family_members WHERE family_id = $1 AND user_id = $2 AND role = 'owner' AND membership_status = 'active'`,
+      [familyId, req.consumer!.sub],
+    );
+    if (!ownerRes.rows[0]) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Only family owner can issue a 24h Guest Pass.' });
+    }
+    const { rows } = await this.db.query(
+      `INSERT INTO family_members (family_id, user_id, role, membership_status, added_by_type, added_by_id, guest_expires_at, joined_at)
+       VALUES ($1, $2, 'guest', 'active', 'owner', $3, now() + interval '24 hours', now())
+       RETURNING id, family_id, user_id, role, guest_expires_at`,
+      [familyId, dto.guestUserId, req.consumer!.sub],
+    );
+    return rows[0];
+  }
 }

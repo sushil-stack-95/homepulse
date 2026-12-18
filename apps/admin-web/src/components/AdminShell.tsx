@@ -8,11 +8,13 @@ import {
   BarChart3,
   CheckSquare,
   FileSearch,
+  Gift,
   Home,
   LogOut,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Siren,
   Users,
 } from 'lucide-react';
 import {
@@ -27,6 +29,8 @@ const NAV_ITEMS = [
   { href: '/overview', label: 'Overview', icon: Home, perm: null },
   { href: '/users', label: 'Users', icon: Users, perm: 'user:read_masked' },
   { href: '/families', label: 'Families & Plans', icon: ShieldCheck, perm: 'family:read' },
+  { href: '/plan-grants', label: 'Plan Grants', icon: Gift, perm: 'family:read' },
+  { href: '/safety-meta', label: 'SOS Metadata', icon: Siren, perm: 'sos:read_metadata' },
   { href: '/finance', label: 'Finance Dashboard', icon: BarChart3, perm: 'finance:view_dashboard' },
   { href: '/approvals', label: 'Approvals Queue', icon: CheckSquare, perm: null },
   { href: '/audit-logs', label: 'Audit Logs', icon: FileSearch, perm: 'audit:read' },
