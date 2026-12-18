@@ -1,0 +1,291 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  ServiceUnavailableException,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { DatabaseService } from '../../infra/database.service';
+import { SmsRegion, SmsRouterService } from '../../providers/sms/sms-gateway';
+import { PushService } from '../../providers/push/push.service';
+import { IdempotencyService } from '../../common/services/idempotency.service';
+import { AuthenticatedRequest, ConsumerJwtGuard } from '../../common/guards/auth.guards';
+import { TIER_CLOUD_SMS_QUOTA } from '../../common/utils/helpers';
+
+class CreateAlarmDto {
+  @IsOptional()
+  @IsString()
+  familyId?: string;
+
+  @IsIn(['own', 'shared'])
+  type!: 'own' | 'shared';
+
+  @IsString()
+  @MaxLength(200)
+  message!: string;
+
+  @IsString()
+  triggerAt!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isLoud?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  targetUserIds?: string[];
+}
+
+class RespondAlarmDto {
+  @IsIn(['done', 'snoozed'])
+  status!: 'done' | 'snoozed';
+}
+
+class TriggerSosDto {
+  @IsString()
+  familyId!: string;
+
+  @IsOptional()
+  @IsNumber()
+  lat?: number;
+
+  @IsOptional()
+  @IsNumber()
+  lng?: number;
+}
+
+@ApiTags('Consumer Safety & Alarms')
+@ApiBearerAuth()
+@UseGuards(ConsumerJwtGuard)
+@Controller('v1')
+export class SafetyController {
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly sms: SmsRouterService,
+    private readonly push: PushService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
+
+  @Get('alarms')
+  async listAlarms(@Req() req: AuthenticatedRequest, @Query('familyId') familyId?: string) {
+    const userId = req.consumer!.sub;
+    const { rows } = await this.db.query(
+      `SELECT id, family_id, type, message, trigger_at, is_loud, status_by_user
+       FROM alarms
+       WHERE (created_by = $1 OR $1 = ANY(target_user_ids))
+         AND ($2::uuid IS NULL OR family_id = $2::uuid)
+       ORDER BY trigger_at DESC LIMIT 50`,
+      [userId, familyId ?? null],
+    );
+    return rows;
+  }
+
+  @Post('alarms')
+  async createAlarm(
+    @Req() req: AuthenticatedRequest,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() dto: CreateAlarmDto,
+  ) {
+    const cached = await this.idempotency.find(idempotencyKey);
+    if (cached) return cached.responseBody;
+
+    const userId = req.consumer!.sub;
+    const targets = dto.targetUserIds ?? [userId];
+    const statusMap: Record<string, string> = {};
+    for (const tid of targets) statusMap[tid] = 'pending';
+
+    const { rows } = await this.db.query(
+      `INSERT INTO alarms (family_id, created_by, target_user_ids, type, message, trigger_at, is_loud, status_by_user)
+       VALUES ($1, $2, $3::uuid[], $4, $5, $6::timestamptz, $7, $8::jsonb)
+       RETURNING id, family_id, type, message, trigger_at, is_loud, status_by_user`,
+      [dto.familyId ?? null, userId, targets, dto.type, dto.message, dto.triggerAt, dto.isLoud ?? false, JSON.stringify(statusMap)],
+    );
+
+    if (dto.type === 'shared') {
+      const tokens = await this.db.query<{ push_token: string }>(
+        `SELECT push_token FROM user_devices WHERE user_id = ANY($1::uuid[]) AND revoked_at IS NULL AND push_token IS NOT NULL`,
+        [targets],
+      );
+      await this.push.sendDataPush({
+        tokens: tokens.rows.map((r) => r.push_token),
+        type: 'SHARED_ALARM',
+        priority: 'high',
+        data: { alarm_id: rows[0].id, message: dto.message, is_loud: String(Boolean(dto.isLoud)) },
+      });
+    }
+
+    await this.idempotency.save(idempotencyKey, userId, 'POST /v1/alarms', 201, rows[0]);
+    return rows[0];
+  }
+
+  @Patch('alarms/:id/respond')
+  async respondAlarm(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') alarmId: string,
+    @Body() dto: RespondAlarmDto,
+  ) {
+    const userId = req.consumer!.sub;
+    const { rows } = await this.db.query(
+      `UPDATE alarms
+       SET status_by_user = jsonb_set(status_by_user, ARRAY[$2::text], to_jsonb($3::text))
+       WHERE id = $1
+       RETURNING id, status_by_user`,
+      [alarmId, userId, dto.status],
+    );
+    return rows[0] ?? null;
+  }
+
+  @Post('sos/trigger')
+  async triggerSos(
+    @Req() req: AuthenticatedRequest,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() dto: TriggerSosDto,
+  ) {
+    const cached = await this.idempotency.find(idempotencyKey);
+    if (cached) return cached.responseBody;
+
+    const userId = req.consumer!.sub;
+    const famRes = await this.db.query<{
+      plan_tier: 'free' | 'plus' | 'pro';
+      region: SmsRegion;
+      sms_bonus_credits: number;
+    }>(
+      `SELECT f.plan_tier, f.region, f.sms_bonus_credits
+       FROM families f
+       JOIN family_members fm ON fm.family_id = f.id
+       WHERE f.id = $1 AND fm.user_id = $2 AND fm.membership_status = 'active'`,
+      [dto.familyId, userId],
+    );
+    const family = famRes.rows[0];
+    if (!family) {
+      throw new ForbiddenException({ code: 'NOT_FAMILY_MEMBER', message: 'Active family membership required.' });
+    }
+
+    // Pause Override: SOS automatically re-activates triggering user's sharing
+    const userRes = await this.db.query<{ name: string }>(
+      `UPDATE users SET sharing_status = 'active', paused_until = NULL, updated_at = now()
+       WHERE id = $1 RETURNING name`,
+      [userId],
+    );
+    const senderName = userRes.rows[0]?.name ?? 'Family Member';
+
+    const incRes = await this.db.query<{ id: string }>(
+      `INSERT INTO sos_incidents (family_id, triggered_by, location_point)
+       VALUES ($1, $2, CASE WHEN $3::float IS NOT NULL AND $4::float IS NOT NULL
+         THEN ST_SetSRID(ST_MakePoint($4::float, $3::float), 4326)::geography ELSE NULL END)
+       RETURNING id`,
+      [dto.familyId, userId, dto.lat ?? null, dto.lng ?? null],
+    );
+    const incidentId = incRes.rows[0].id;
+
+    // Fetch other active family members' push tokens & phone numbers
+    const membersRes = await this.db.query<{ id: string; phone: string | null }>(
+      `SELECT u.id, u.phone FROM family_members fm
+       JOIN users u ON u.id = fm.user_id
+       WHERE fm.family_id = $1 AND fm.user_id <> $2 AND fm.membership_status = 'active'`,
+      [dto.familyId, userId],
+    );
+    const memberIds = membersRes.rows.map((m) => m.id);
+    const tokensRes = memberIds.length
+      ? await this.db.query<{ push_token: string }>(
+          `SELECT push_token FROM user_devices WHERE user_id = ANY($1::uuid[]) AND revoked_at IS NULL AND push_token IS NOT NULL`,
+          [memberIds],
+        )
+      : { rows: [] };
+
+    const pushOut = await this.push.sendDataPush({
+      tokens: tokensRes.rows.map((r) => r.push_token),
+      type: 'SOS_ALERT',
+      priority: 'high',
+      data: {
+        incident_id: incidentId,
+        family_id: dto.familyId,
+        triggered_by_name: senderName,
+        lat: String(dto.lat ?? ''),
+        lng: String(dto.lng ?? ''),
+      },
+    });
+
+    // Check per-region Cloud SMS kill-switch flag
+    const flagKey =
+      family.region === 'IN' ? 'sms_cloud_in_enabled' : family.region === 'US' ? 'sms_cloud_us_enabled' : 'sms_cloud_eu_enabled';
+    const flagRes = await this.db.query<{ enabled: boolean }>(`SELECT enabled FROM feature_flags WHERE key = $1`, [flagKey]);
+    const smsEnabled = flagRes.rows[0]?.enabled ?? true;
+
+    let smsSent = 0;
+    let totalCost = 0;
+    const quota = TIER_CLOUD_SMS_QUOTA[family.plan_tier] + family.sms_bonus_credits;
+    const mapsUrl = dto.lat && dto.lng ? `https://maps.google.com/?q=${dto.lat},${dto.lng}` : 'Location unavailable';
+
+    if (smsEnabled && quota > 0) {
+      for (const m of membersRes.rows) {
+        if (!m.phone) continue;
+        const result = await this.sms.sendSosSms({
+          toE164: m.phone,
+          region: family.region,
+          senderName,
+          mapsUrl,
+          templateKey: 'sos_alert',
+        });
+        smsSent++;
+        totalCost += result.costMinorUnits;
+        await this.db.query(
+          `INSERT INTO sms_usage_ledger
+           (family_id, sos_incident_id, channel, provider, region, units_used, cost_minor_units, currency, bucket, delivery_status, provider_msg_id)
+           VALUES ($1, $2, 'sms', $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            dto.familyId,
+            incidentId,
+            result.provider,
+            family.region,
+            result.units,
+            result.costMinorUnits,
+            result.currency,
+            TIER_CLOUD_SMS_QUOTA[family.plan_tier] > 0 ? 'plan_quota' : 'admin_bonus',
+            result.deliveryStatus,
+            result.providerMsgId,
+          ],
+        );
+      }
+    } else if (!smsEnabled) {
+      throw new ServiceUnavailableException({
+        code: 'KILL_SWITCH_ACTIVE',
+        message: 'Cloud SMS temporarily paused in this region; Siren Push was sent. Use Assisted SMS Fallback.',
+      });
+    }
+
+    await this.db.query(
+      `UPDATE sos_incidents SET push_sent_count = $2, cloud_sms_sent_count = $3, sms_cost_minor_units = $4 WHERE id = $1`,
+      [incidentId, pushOut.sentCount, smsSent, totalCost],
+    );
+
+    const response = {
+      incidentId,
+      status: 'active',
+      pushSentCount: pushOut.sentCount,
+      cloudSmsSentCount: smsSent,
+      assistedSmsFallbackRequired: smsSent === 0,
+    };
+    await this.idempotency.save(idempotencyKey, userId, 'POST /v1/sos/trigger', 201, response);
+    return response;
+  }
+
+  @Post('sos/:id/safe-now')
+  async resolveSos(@Req() req: AuthenticatedRequest, @Param('id') incidentId: string) {
+    const { rows } = await this.db.query(
+      `UPDATE sos_incidents SET status = 'resolved', resolved_at = now(), acknowledged_by = $2
+       WHERE id = $1 RETURNING id, status, resolved_at`,
+      [incidentId, req.consumer!.sub],
+    );
+    return rows[0] ?? null;
+  }
+}
