@@ -38,6 +38,32 @@ class CreateRefundDto {
   reason!: string;
 }
 
+class ReconcilePayoutDto {
+  @IsIn(['google_play', 'apple_iap', 'razorpay', 'offline_bank'])
+  provider!: 'google_play' | 'apple_iap' | 'razorpay' | 'offline_bank';
+
+  @IsString()
+  periodStart!: string; // YYYY-MM-DD
+
+  @IsString()
+  periodEnd!: string; // YYYY-MM-DD
+
+  @IsInt()
+  @Min(0)
+  expectedNetMinor!: number;
+
+  @IsInt()
+  @Min(0)
+  settledNetMinor!: number;
+
+  @IsIn(['INR', 'USD', 'EUR', 'GBP'])
+  currency!: 'INR' | 'USD' | 'EUR' | 'GBP';
+
+  @IsOptional()
+  @IsString()
+  bankRef?: string;
+}
+
 class CreateCostDto {
   @IsString()
   billingMonth!: string; // YYYY-MM-01
@@ -264,6 +290,86 @@ export class FinanceController {
   @Get('payouts')
   async payouts() {
     const { rows } = await this.db.query(`SELECT * FROM payout_batches ORDER BY period_end DESC LIMIT 50`);
+    return rows;
+  }
+
+  @RequirePermissions('finance:reconcile_payouts')
+  @Post('payouts/reconcile')
+  async reconcilePayout(@Req() req: AuthenticatedRequest, @Body() dto: ReconcilePayoutDto) {
+    const variance = dto.settledNetMinor - dto.expectedNetMinor;
+    const status = variance === 0 ? 'settled' : 'discrepancy';
+    const { rows } = await this.db.query(
+      `INSERT INTO payout_batches
+       (provider, period_start, period_end, expected_net_minor, settled_net_minor, currency, variance_minor, bank_ref, status, settled_at)
+       VALUES ($1, $2::date, $3::date, $4, $5, $6, $7, $8, $9, now())
+       RETURNING *`,
+      [
+        dto.provider,
+        dto.periodStart,
+        dto.periodEnd,
+        dto.expectedNetMinor,
+        dto.settledNetMinor,
+        dto.currency,
+        variance,
+        dto.bankRef ?? null,
+        status,
+      ],
+    );
+    await this.audit.log({
+      actorAdminId: req.admin!.sub,
+      actorRoleKeys: req.admin!.roles,
+      action: 'finance.payout_reconciled',
+      targetType: 'payout_batch',
+      targetId: rows[0].id,
+      afterJson: rows[0],
+      ipAddress: req.ip ?? null,
+    });
+    return rows[0];
+  }
+
+  @RequirePermissions('finance:view_dashboard')
+  @Get('waterfall')
+  async waterfall(@Query('currency') currency = 'INR') {
+    const cur = ['INR', 'USD', 'EUR'].includes(currency) ? currency : 'INR';
+    const { rows } = await this.db.query<{
+      new_subs_inr: string;
+      renewals_inr: string;
+      care_pass_inr: string;
+      refunds_inr: string;
+    }>(
+      `SELECT
+         COALESCE(sum(net_minor_units * fx_rate_to_inr) FILTER (WHERE tx_type = 'subscription' AND status = 'succeeded'), 0)::bigint AS new_subs_inr,
+         COALESCE(sum(net_minor_units * fx_rate_to_inr) FILTER (WHERE tx_type = 'renewal' AND status = 'succeeded'), 0)::bigint AS renewals_inr,
+         COALESCE(sum(net_minor_units * fx_rate_to_inr) FILTER (WHERE tx_type = 'care_pass' AND status = 'succeeded'), 0)::bigint AS care_pass_inr,
+         COALESCE(sum(gross_minor_units * fx_rate_to_inr) FILTER (WHERE tx_type IN ('refund', 'chargeback')), 0)::bigint AS refunds_inr
+       FROM financial_transactions
+       WHERE occurred_at >= date_trunc('month', now())`,
+    );
+    const w = rows[0];
+    const newSubs = toDisplayAmount(Number(w.new_subs_inr), cur);
+    const renewals = toDisplayAmount(Number(w.renewals_inr), cur);
+    const carePass = toDisplayAmount(Number(w.care_pass_inr), cur);
+    const refunds = toDisplayAmount(Number(w.refunds_inr), cur);
+    return {
+      currency: cur,
+      newSubscriptions: newSubs,
+      renewals,
+      carePassAddOns: carePass,
+      refundsAndChargebacks: refunds,
+      endingNetRevenue: Number((newSubs + renewals + carePass - refunds).toFixed(2)),
+    };
+  }
+
+  @RequirePermissions('finance:manage_refunds')
+  @Get('refunds')
+  async listRefunds() {
+    const { rows } = await this.db.query(
+      `SELECT r.*, ft.provider, ft.provider_tx_id, a.full_name AS requested_by_name
+       FROM refunds_disputes r
+       JOIN financial_transactions ft ON ft.id = r.transaction_id
+       LEFT JOIN admin_users a ON a.id = r.requested_by
+       ORDER BY r.created_at DESC LIMIT 100`,
+    );
     return rows;
   }
 
