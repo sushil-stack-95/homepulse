@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -29,10 +31,10 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         // Safely reads GOOGLE_MAPS_API_KEY from env or local.properties (gitignored)
-        val localProps = java.util.Properties()
+        val localProps = Properties()
         val localPropsFile = rootProject.file("local.properties")
         if (localPropsFile.exists()) {
-            localPropsFile.inputStream().use { localProps.load(it) }
+            localPropsFile.inputStream().use { stream -> localProps.load(stream) }
         }
         manifestPlaceholders["GOOGLE_MAPS_API_KEY"] =
             System.getenv("GOOGLE_MAPS_API_KEY")
