@@ -45,8 +45,8 @@ POSTGRES_PASSWORD=${PG_PW}
 CONSUMER_JWT_SECRET=${C_JWT}
 ADMIN_JWT_SECRET=${A_JWT}
 ENCRYPTION_KEY_HEX=${ENC_KEY}
-CORS_ORIGINS=http://5.223.79.44:3001,http://5.223.79.44:3000
-NEXT_PUBLIC_API_BASE_URL=http://5.223.79.44:4000
+CORS_ORIGINS=https://homepulse.vibears.in
+NEXT_PUBLIC_API_BASE_URL=https://homepulse.vibears.in
 BACKEND_HOST_PORT=4000
 ADMIN_HOST_PORT=3001
 SECRETS_DIR=./secrets
@@ -65,8 +65,8 @@ docker compose --env-file "$APP_DIR/.env" -f "$APP_DIR/infra/docker-compose.prod
 
 echo "==> 6. Check backend health"
 sleep 8
-curl -sS http://127.0.0.1:4000/v1/health || true
+curl -sS https://homepulse.vibears.in/v1/health || curl -sS http://127.0.0.1:4000/v1/health || true
 echo ""
-echo "Done! Admin Web: http://5.223.79.44:3001  |  API: http://5.223.79.44:4000/v1/health"
+echo "Done! Admin Web: https://homepulse.vibears.in  |  API: https://homepulse.vibears.in/v1/health"
 echo "Bootstrap first super_admin with:"
-echo "  docker exec -it homepulse-backend sh -c 'node -e \"console.log(process.env.BOOTSTRAP_ADMIN_EMAIL)\"'"
+echo "  docker exec -it homepulse-backend node dist/scripts/bootstrap-admin.js"

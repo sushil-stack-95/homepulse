@@ -47,7 +47,7 @@ services:
       BACKEND_PORT: 4000
       DATABASE_URL: postgresql://${POSTGRES_USER:-homepulse}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-homepulse}
       REDIS_URL: redis://redis:6379
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://5.223.79.44:3000,http://5.223.79.44:3001}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://homepulse.vibears.in}
       CONSUMER_JWT_SECRET: ${CONSUMER_JWT_SECRET:?Set CONSUMER_JWT_SECRET in .env}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET in .env}
       ENCRYPTION_KEY_HEX: ${ENCRYPTION_KEY_HEX:?Set ENCRYPTION_KEY_HEX in .env}
@@ -57,6 +57,9 @@ services:
       MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@homepulse.app}
+      BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Founder Admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     ports:
       - "${BACKEND_HOST_PORT:-4000}:4000"
     volumes:
@@ -67,7 +70,7 @@ services:
       context: ../apps/admin-web
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://5.223.79.44:4000}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-https://homepulse.vibears.in}
     container_name: homepulse-admin-web
     restart: unless-stopped
     depends_on:
@@ -75,6 +78,23 @@ services:
     ports:
       - "${ADMIN_HOST_PORT:-3001}:3000"
 
+  caddy:
+    image: caddy:2-alpine
+    container_name: homepulse-caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - admin-web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   postgres_data:
   redis_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,16 @@
+homepulse.vibears.in {
+    encode gzip zstd
+
+    # NestJS Backend API & Swagger Docs
+    handle /v1/* {
+        reverse_proxy backend:4000
+    }
+    handle /docs* {
+        reverse_proxy backend:4000
+    }
+
+    # Next.js Admin & Finance Console
+    handle {
+        reverse_proxy admin-web:3000
+    }
+}
