@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'core/l10n/strings.dart';
 import 'core/network/api_client.dart';
 import 'core/config/app_config.dart';
+import 'core/services/auth_service.dart';
+import 'core/services/location_service.dart';
 import 'core/services/push_notification_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/onboarding/permission_onboarding_screen.dart';
@@ -45,17 +47,33 @@ class _HomePulseAppState extends State<HomePulseApp> {
   List<Map<String, dynamic>> _alarms = [];
   List<Map<String, dynamic>> _transparencyLogs = [];
   String? _activeSosId;
+  double _lastLat = 26.8467;
+  double _lastLng = 80.9462;
 
   void _toggleLang() => setState(() => _lang = _lang == 'en' ? 'hi' : 'en');
 
   Future<void> _handleSignIn(String provider, bool _) async {
     try {
+      String name = 'Aarav Sharma';
+      String email = 'aarav@demo.homepulse.app';
+      String? idToken;
+
+      if (provider == 'google') {
+        final googleUser = await AuthService.instance.signInWithGoogle();
+        if (googleUser != null) {
+          name = googleUser.name;
+          email = googleUser.email;
+          idToken = googleUser.idToken;
+        }
+      }
+
       final res = await _api.postIdempotent('/v1/auth/login', {
         'provider': provider,
-        'name': 'Aarav Sharma',
-        'email': 'aarav@demo.homepulse.app',
+        'name': name,
+        'email': email,
         'countryCode': 'IN',
         'ageVerifiedBand': '18_plus',
+        if (idToken != null) 'idToken': idToken,
       });
       final token = res['accessToken']?.toString();
       if (token != null && token.isNotEmpty) {
@@ -73,11 +91,12 @@ class _HomePulseAppState extends State<HomePulseApp> {
     await PushNotificationService.instance.initialize(
       onTokenRefresh: (pushToken) async {
         try {
+          final locPerm = await LocationService.instance.getBackendPermissionStatus();
           await _api.postIdempotent('/v1/user/devices/register', {
             'deviceId': 'hp_${pushToken.substring(0, pushToken.length > 16 ? 16 : pushToken.length)}',
             'platform': 'android',
             'pushToken': pushToken,
-            'locationPermStatus': 'always',
+            'locationPermStatus': locPerm,
             'pushPermStatus': 'granted',
           });
         } catch (_) {}
@@ -149,12 +168,29 @@ class _HomePulseAppState extends State<HomePulseApp> {
       return 'Connect backend & select a family circle to send a live ping.';
     }
     try {
+      final fix = await LocationService.instance.getCurrentFix();
+      if (fix != null) {
+        await _api.postIdempotent('/v1/location/update', {
+          'lat': fix.lat,
+          'lng': fix.lng,
+          'accuracyM': fix.accuracyM,
+          'source': 'ping',
+        });
+        if (mounted) {
+          setState(() {
+            _lastLat = fix.lat;
+            _lastLng = fix.lng;
+          });
+        }
+      }
       final res = await _api.postIdempotent('/v1/location/request', {
         'familyId': _activeFamily!.id,
         'targetUserId': _userId,
       });
       await _syncDashboardData();
-      return 'Ping status: ${res['status'] ?? 'SENT'}';
+      return fix != null
+          ? 'Live GPS synced (${fix.lat.toStringAsFixed(4)}, ${fix.lng.toStringAsFixed(4)}) · ${res['status']}'
+          : 'Ping status: ${res['status'] ?? 'SENT'}';
     } catch (e) {
       return 'Ping failed: $e';
     }
@@ -163,12 +199,17 @@ class _HomePulseAppState extends State<HomePulseApp> {
   Future<String> _triggerSos() async {
     if (_activeFamily == null) return 'Join or create a family circle first.';
     try {
+      final fix = await LocationService.instance.getCurrentFix();
+      final lat = fix?.lat ?? _lastLat;
+      final lng = fix?.lng ?? _lastLng;
       final res = await _api.postIdempotent('/v1/sos/trigger', {
         'familyId': _activeFamily!.id,
-        'lat': 26.8467,
-        'lng': 80.9462,
+        'lat': lat,
+        'lng': lng,
       });
       setState(() {
+        _lastLat = lat;
+        _lastLng = lng;
         _activeSosId = res['incidentId']?.toString();
         _sharingStatus = 'active';
       });
@@ -308,6 +349,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
     try {
       await _api.postIdempotent('/v1/auth/logout', {});
     } catch (_) {}
+    await AuthService.instance.signOut();
     await _api.wipeLocalSession();
     if (!mounted) return;
     setState(() {
@@ -386,6 +428,8 @@ class _HomePulseAppState extends State<HomePulseApp> {
               pauseReason: _pauseReason,
               readinessScore: _readinessScore,
               readinessMissing: _readinessMissing,
+              lastLat: _lastLat,
+              lastLng: _lastLng,
               onSelectFamily: (f) => setState(() => _activeFamily = f),
               onUpdateStatus: _updateStatus,
               onPingSelf: _pingSelf,

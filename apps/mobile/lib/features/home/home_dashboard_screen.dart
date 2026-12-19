@@ -30,6 +30,8 @@ class HomeDashboardScreen extends StatelessWidget {
     this.pauseReason,
     required this.readinessScore,
     required this.readinessMissing,
+    this.lastLat = 26.8467,
+    this.lastLng = 80.9462,
     required this.onSelectFamily,
     required this.onUpdateStatus,
     required this.onPingSelf,
@@ -45,6 +47,8 @@ class HomeDashboardScreen extends StatelessWidget {
   final String? pauseReason;
   final int readinessScore;
   final List<String> readinessMissing;
+  final double lastLat;
+  final double lastLng;
   final ValueChanged<FamilySummary> onSelectFamily;
   final Future<void> Function(Map<String, dynamic> statusPayload) onUpdateStatus;
   final Future<String> Function() onPingSelf;
@@ -154,17 +158,17 @@ class HomeDashboardScreen extends StatelessWidget {
             FamilyMapPin(
               id: 'self',
               label: '$userName (You)',
-              lat: 26.8467,
-              lng: 80.9462,
+              lat: lastLat,
+              lng: lastLng,
               isPaused: isPaused,
             ),
           ],
-          safeZones: const [
+          safeZones: [
             SafeZoneCircle(
               id: 'home',
               name: 'Home',
-              lat: 26.8467,
-              lng: 80.9462,
+              lat: lastLat,
+              lng: lastLng,
               radiusMeters: 150,
             ),
           ],
