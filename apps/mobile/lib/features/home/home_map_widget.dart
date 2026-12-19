@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
+import 'package:latlong2/latlong.dart' as osm;
 
 class FamilyMapPin {
   const FamilyMapPin({
@@ -34,8 +36,9 @@ class SafeZoneCircle {
   final double radiusMeters;
 }
 
-/// Real Google Maps SDK widget on Android/iOS with safe fallback on Web/Widget tests
-/// when GOOGLE_MAPS_API_KEY isn't configured yet.
+/// Dual-engine map widget:
+/// - Default (FREE, ₹0, no API key / no card): OpenStreetMap via `flutter_map` (Android, iOS & Web)
+/// - Optional Google Maps SDK: pass `--dart-define=ENABLE_GOOGLE_MAPS=true` with GOOGLE_MAPS_API_KEY
 class HomeMapWidget extends StatelessWidget {
   const HomeMapWidget({
     super.key,
@@ -48,78 +51,128 @@ class HomeMapWidget extends StatelessWidget {
   final List<FamilyMapPin> pins;
   final List<SafeZoneCircle> safeZones;
 
-  static const bool mapsEnabled = bool.fromEnvironment('ENABLE_GOOGLE_MAPS', defaultValue: false);
+  static const bool useGoogleMaps = bool.fromEnvironment('ENABLE_GOOGLE_MAPS', defaultValue: false);
 
   @override
   Widget build(BuildContext context) {
-    final canRenderNativeMap = !kIsWeb && mapsEnabled;
-    if (!canRenderNativeMap) {
-      return Container(
-        height: 170,
-        decoration: BoxDecoration(
-          color: const Color(0xFFE2E8F0),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFCBD5E1)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.map_rounded, size: 42, color: Color(0xFF0F766E)),
-            const SizedBox(height: 8),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            Text(
-              'Google Maps SDK wired · ${pins.length} pin(s), ${safeZones.length} safe zone(s)',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+    final centerLat = pins.isNotEmpty ? pins.first.lat : 26.8467;
+    final centerLng = pins.isNotEmpty ? pins.first.lng : 80.9462;
+
+    if (!kIsWeb && useGoogleMaps) {
+      final markers = pins
+          .map(
+            (p) => gmaps.Marker(
+              markerId: gmaps.MarkerId(p.id),
+              position: gmaps.LatLng(p.lat, p.lng),
+              infoWindow: gmaps.InfoWindow(title: p.label, snippet: p.isPaused ? 'Paused' : 'Active'),
+              icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+                p.isPaused ? gmaps.BitmapDescriptor.hueOrange : gmaps.BitmapDescriptor.hueAzure,
+              ),
             ),
-            const Text(
-              'Set GOOGLE_MAPS_API_KEY + --dart-define=ENABLE_GOOGLE_MAPS=true on device',
-              style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+          )
+          .toSet();
+
+      final circles = safeZones
+          .map(
+            (z) => gmaps.Circle(
+              circleId: gmaps.CircleId(z.id),
+              center: gmaps.LatLng(z.lat, z.lng),
+              radius: z.radiusMeters,
+              fillColor: const Color(0x330F766E),
+              strokeColor: const Color(0xFF0F766E),
+              strokeWidth: 2,
             ),
-          ],
+          )
+          .toSet();
+
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: SizedBox(
+          height: 220,
+          child: gmaps.GoogleMap(
+            initialCameraPosition: gmaps.CameraPosition(target: gmaps.LatLng(centerLat, centerLng), zoom: 14),
+            markers: markers,
+            circles: circles,
+            myLocationButtonEnabled: true,
+            zoomControlsEnabled: false,
+          ),
         ),
       );
     }
 
-    final initialCenter = pins.isNotEmpty
-        ? LatLng(pins.first.lat, pins.first.lng)
-        : const LatLng(26.8467, 80.9462);
-
-    final markers = pins
-        .map(
-          (p) => Marker(
-            markerId: MarkerId(p.id),
-            position: LatLng(p.lat, p.lng),
-            infoWindow: InfoWindow(title: p.label, snippet: p.isPaused ? 'Paused' : 'Active'),
-            icon: BitmapDescriptor.defaultMarkerWithHue(
-              p.isPaused ? BitmapDescriptor.hueOrange : BitmapDescriptor.hueAzure,
-            ),
-          ),
-        )
-        .toSet();
-
-    final circles = safeZones
-        .map(
-          (z) => Circle(
-            circleId: CircleId(z.id),
-            center: LatLng(z.lat, z.lng),
-            radius: z.radiusMeters,
-            fillColor: const Color(0x330F766E),
-            strokeColor: const Color(0xFF0F766E),
-            strokeWidth: 2,
-          ),
-        )
-        .toSet();
-
+    // Default: Free OpenStreetMap interactive map (zero card / zero billing)
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: SizedBox(
-        height: 200,
-        child: GoogleMap(
-          initialCameraPosition: CameraPosition(target: initialCenter, zoom: 14),
-          markers: markers,
-          circles: circles,
-          myLocationButtonEnabled: true,
-          zoomControlsEnabled: false,
+        height: 220,
+        child: Stack(
+          children: [
+            FlutterMap(
+              options: MapOptions(
+                initialCenter: osm.LatLng(centerLat, centerLng),
+                initialZoom: 14.5,
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.homepulse.family',
+                ),
+                CircleLayer(
+                  circles: safeZones
+                      .map(
+                        (z) => CircleMarker(
+                          point: osm.LatLng(z.lat, z.lng),
+                          radius: z.radiusMeters,
+                          useRadiusInMeter: true,
+                          color: const Color(0x330F766E),
+                          borderColor: const Color(0xFF0F766E),
+                          borderStrokeWidth: 2,
+                        ),
+                      )
+                      .toList(),
+                ),
+                MarkerLayer(
+                  markers: pins
+                      .map(
+                        (p) => Marker(
+                          point: osm.LatLng(p.lat, p.lng),
+                          width: 44,
+                          height: 44,
+                          child: Tooltip(
+                            message: p.label,
+                            child: Icon(
+                              Icons.location_pin,
+                              size: 40,
+                              color: p.isPaused ? const Color(0xFFD97706) : const Color(0xFF0F766E),
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const RichAttributionWidget(
+                  attributions: [
+                    TextSourceAttribution('OpenStreetMap contributors'),
+                  ],
+                ),
+              ],
+            ),
+            Positioned(
+              top: 8,
+              left: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '$title · OSM Free Map',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
