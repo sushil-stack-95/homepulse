@@ -69,15 +69,36 @@ export class AuthController {
       });
     }
 
-    // In production, verify Google/Apple idToken or OTP challenge before upsert.
-    if (env.isProd && !dto.idToken) {
+    // Verify Google OAuth idToken when supplied (mandatory in production)
+    let verifiedEmail = dto.email?.toLowerCase() ?? null;
+    let verifiedName = dto.name;
+    if (dto.provider === 'google' && dto.idToken) {
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(dto.idToken)}`,
+      );
+      if (!verifyRes.ok) {
+        throw new UnauthorizedException({
+          code: 'INVALID_ID_TOKEN',
+          message: 'Google ID token verification failed.',
+        });
+      }
+      const claims = (await verifyRes.json()) as { email?: string; name?: string; email_verified?: string };
+      if (!claims.email || claims.email_verified === 'false') {
+        throw new UnauthorizedException({
+          code: 'EMAIL_NOT_VERIFIED',
+          message: 'Google account email must be verified.',
+        });
+      }
+      verifiedEmail = claims.email.toLowerCase();
+      if (claims.name) verifiedName = claims.name;
+    } else if (env.isProd && !dto.idToken) {
       throw new UnauthorizedException({
         code: 'TOKEN_VERIFICATION_REQUIRED',
         message: 'Verified provider idToken is required in production.',
       });
     }
 
-    const email = dto.email?.toLowerCase() ?? null;
+    const email = verifiedEmail;
     const { rows } = await this.db.query<{
       id: string;
       name: string;
@@ -90,7 +111,7 @@ export class AuthController {
        ON CONFLICT (email) DO UPDATE SET updated_at = now()
        RETURNING id, name, account_status, language, senior_mode`,
       [
-        dto.name,
+        verifiedName,
         email,
         dto.phone ?? null,
         dto.provider,

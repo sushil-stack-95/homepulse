@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/strings.dart';
 
@@ -26,6 +27,63 @@ class SosAndSafetyScreen extends StatefulWidget {
 class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
   Timer? _countdownTimer;
   int _countdown = 0;
+
+  // Offline Emergency Medical Card (persisted locally via SharedPreferences)
+  String _bloodGroup = 'O+';
+  String _allergies = 'None listed';
+  String _doctorPhone = 'Not set';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMedicalCard();
+  }
+
+  Future<void> _loadMedicalCard() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _bloodGroup = prefs.getString('med_blood_group') ?? _bloodGroup;
+      _allergies = prefs.getString('med_allergies') ?? _allergies;
+      _doctorPhone = prefs.getString('med_doctor_phone') ?? _doctorPhone;
+    });
+  }
+
+  Future<void> _editMedicalCard() async {
+    final bgCtrl = TextEditingController(text: _bloodGroup);
+    final alCtrl = TextEditingController(text: _allergies);
+    final docCtrl = TextEditingController(text: _doctorPhone);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit Offline Medical Card'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: bgCtrl, decoration: const InputDecoration(labelText: 'Blood Group (e.g., O+, B+)')),
+            TextField(controller: alCtrl, decoration: const InputDecoration(labelText: 'Allergies / Conditions')),
+            TextField(controller: docCtrl, decoration: const InputDecoration(labelText: 'Doctor / Emergency Phone')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Offline')),
+        ],
+      ),
+    );
+    if (saved == true) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('med_blood_group', bgCtrl.text.trim());
+      await prefs.setString('med_allergies', alCtrl.text.trim());
+      await prefs.setString('med_doctor_phone', docCtrl.text.trim());
+      setState(() {
+        _bloodGroup = bgCtrl.text.trim();
+        _allergies = alCtrl.text.trim();
+        _doctorPhone = docCtrl.text.trim();
+      });
+      _toast('Emergency Medical Card saved offline.');
+    }
+  }
 
   void _toast(String msg) {
     if (!mounted) return;
@@ -86,18 +144,12 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
                 const Icon(Icons.sos, color: Colors.white, size: 56),
                 const SizedBox(height: 8),
                 Text(
-                  sosActive
-                      ? 'SOS ALERT ACTIVE'
-                      : _countdown > 0
-                          ? 'Sending SOS in $_countdown...'
-                          : 'Emergency SOS',
+                  sosActive ? 'SOS ALERT ACTIVE' : _countdown > 0 ? 'Sending SOS in $_countdown...' : 'Emergency SOS',
                   style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  sosActive
-                      ? 'Incident: ${widget.activeIncidentId!.substring(0, 8)}…'
-                      : 'Overrides paused sharing & alerts your circle (Idempotent API).',
+                  sosActive ? 'Incident: ${widget.activeIncidentId!.substring(0, 8)}…' : 'Overrides paused sharing & alerts your circle (Idempotent API).',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
@@ -127,13 +179,9 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
         const SizedBox(height: 12),
         Row(
           children: [
-            Expanded(
-              child: OutlinedButton.icon(onPressed: () => _openDialer('112'), icon: const Icon(Icons.call), label: const Text('Call 112')),
-            ),
+            Expanded(child: OutlinedButton.icon(onPressed: () => _openDialer('112'), icon: const Icon(Icons.call), label: const Text('Call 112'))),
             const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(onPressed: _assistedSms, icon: const Icon(Icons.sms), label: const Text('Assisted SMS')),
-            ),
+            Expanded(child: OutlinedButton.icon(onPressed: _assistedSms, icon: const Icon(Icons.sms), label: const Text('Assisted SMS'))),
           ],
         ),
         const SizedBox(height: 16),
@@ -142,23 +190,26 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
             leading: const Icon(Icons.directions_walk, color: Color(0xFF0F766E)),
             title: const Text('Walk With Me (Live Trip — Pro)'),
             subtitle: const Text('Starts live trip session with ETA overdue alert'),
-            trailing: ElevatedButton(
-              onPressed: () async => _toast(await widget.onStartTrip('Home')),
-              child: const Text('Start'),
-            ),
+            trailing: ElevatedButton(onPressed: () async => _toast(await widget.onStartTrip('Home')), child: const Text('Start')),
           ),
         ),
         const SizedBox(height: 12),
-        const Card(
+        Card(
           child: Padding(
-            padding: EdgeInsets.all(16),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Offline Emergency Medical Card', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                SizedBox(height: 8),
-                Text('Blood Group: O+  ·  Allergies: None listed', style: TextStyle(fontSize: 13)),
-                Text('Doctor / Emergency Contact: Saved locally (offline access)', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Offline Emergency Medical Card', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    TextButton(onPressed: _editMedicalCard, child: const Text('Edit')),
+                  ],
+                ),
+                Text('Blood Group: $_bloodGroup  ·  Allergies: $_allergies', style: const TextStyle(fontSize: 13)),
+                const SizedBox(height: 4),
+                Text('Doctor / Contact: $_doctorPhone (stored offline)', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
               ],
             ),
           ),

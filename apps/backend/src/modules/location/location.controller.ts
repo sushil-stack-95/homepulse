@@ -156,7 +156,17 @@ export class LocationController {
   async updateLocation(@Req() req: AuthenticatedRequest, @Body() dto: UpdateLocationDto) {
     const userId = req.consumer!.sub;
     const source = dto.source ?? 'ping';
+    const zoneEvents: Array<{ zoneName: string; eventType: 'enter' | 'exit' }> = [];
+    let lowBatteryAlertSent = false;
+
     await this.db.withTransaction(async (client) => {
+      const prevRes = await client.query<{ name: string; battery_pct: number | null }>(
+        `SELECT name, battery_pct FROM users WHERE id = $1`,
+        [userId],
+      );
+      const userName = prevRes.rows[0]?.name ?? 'Family Member';
+      const prevBattery = prevRes.rows[0]?.battery_pct;
+
       await client.query(
         `UPDATE users
          SET last_location = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
@@ -172,8 +182,77 @@ export class LocationController {
          VALUES ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4, $5, $6, now() + interval '30 days')`,
         [userId, dto.lng, dto.lat, dto.accuracyM ?? null, dto.batteryPct ?? null, source],
       );
+
+      // PostGIS Safe Zone Enter/Exit Detection
+      const zones = await client.query<{
+        id: string;
+        family_id: string;
+        name: string;
+        notify_on_enter: boolean;
+        notify_on_exit: boolean;
+        is_inside: boolean;
+      }>(
+        `SELECT sz.id, sz.family_id, sz.name, sz.notify_on_enter, sz.notify_on_exit,
+                ST_DWithin(sz.center, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, sz.radius_meters) AS is_inside
+         FROM safe_zones sz
+         JOIN family_members fm ON fm.family_id = sz.family_id
+         WHERE fm.user_id = $1 AND fm.membership_status = 'active' AND sz.is_active = true`,
+        [userId, dto.lng, dto.lat],
+      );
+
+      for (const z of zones.rows) {
+        const lastEvt = await client.query<{ event_type: 'enter' | 'exit' }>(
+          `SELECT event_type FROM safe_zone_events WHERE safe_zone_id = $1 AND user_id = $2 ORDER BY occurred_at DESC LIMIT 1`,
+          [z.id, userId],
+        );
+        const prevInside = lastEvt.rows[0]?.event_type === 'enter';
+        if (z.is_inside && !prevInside && z.notify_on_enter) {
+          await client.query(
+            `INSERT INTO safe_zone_events (safe_zone_id, user_id, event_type) VALUES ($1, $2, 'enter')`,
+            [z.id, userId],
+          );
+          zoneEvents.push({ zoneName: z.name, eventType: 'enter' });
+        } else if (!z.is_inside && prevInside && z.notify_on_exit) {
+          await client.query(
+            `INSERT INTO safe_zone_events (safe_zone_id, user_id, event_type) VALUES ($1, $2, 'exit')`,
+            [z.id, userId],
+          );
+          zoneEvents.push({ zoneName: z.name, eventType: 'exit' });
+        }
+      }
+
+      // Low-Battery Opportunistic Alert (<20% Plus/Pro, <10% Pro)
+      if (
+        typeof dto.batteryPct === 'number' &&
+        (dto.batteryPct < 20 && (prevBattery === null || prevBattery >= 20))
+      ) {
+        const paidFam = await client.query<{ id: string }>(
+          `SELECT f.id FROM families f JOIN family_members fm ON fm.family_id = f.id
+           WHERE fm.user_id = $1 AND fm.membership_status = 'active' AND f.plan_tier IN ('plus', 'pro') LIMIT 1`,
+          [userId],
+        );
+        if (paidFam.rows[0]) {
+          const tokens = await client.query<{ push_token: string }>(
+            `SELECT DISTINCT ud.push_token FROM user_devices ud
+             JOIN family_members fm ON fm.user_id = ud.user_id
+             WHERE fm.family_id = $1 AND fm.user_id <> $2 AND fm.membership_status = 'active'
+               AND ud.revoked_at IS NULL AND ud.push_token IS NOT NULL`,
+            [paidFam.rows[0].id, userId],
+          );
+          if (tokens.rows.length > 0) {
+            await this.push.sendDataPush({
+              tokens: tokens.rows.map((t) => t.push_token),
+              type: 'PLAN_UPDATED',
+              priority: 'high',
+              data: { alert: 'LOW_BATTERY', user_name: userName, battery_pct: String(dto.batteryPct) },
+            });
+          }
+          lowBatteryAlertSent = true;
+        }
+      }
     });
-    return { updated: true, capturedAt: new Date().toISOString() };
+
+    return { updated: true, capturedAt: new Date().toISOString(), zoneEvents, lowBatteryAlertSent };
   }
 
   @Get('location/history')

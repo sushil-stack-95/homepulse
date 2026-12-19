@@ -104,8 +104,15 @@ export class AdminGovernanceController {
     @Param('id') id: string,
     @Body() dto: ApprovalDecisionDto,
   ) {
-    const arRes = await this.db.query<{ requested_by: string; status: string; action_type: string; target_id: string }>(
-      `SELECT requested_by, status, action_type, target_id FROM admin_approval_requests WHERE id = $1`,
+    const arRes = await this.db.query<{
+      requested_by: string;
+      status: string;
+      action_type: string;
+      target_id: string;
+      payload_json: Record<string, unknown>;
+      reason: string;
+    }>(
+      `SELECT requested_by, status, action_type, target_id, payload_json, reason FROM admin_approval_requests WHERE id = $1`,
       [id],
     );
     const ar = arRes.rows[0];
@@ -115,20 +122,69 @@ export class AdminGovernanceController {
       throw new BadRequestException({ code: 'MAKER_CHECKER_VIOLATION', message: 'Requester cannot approve their own request.' });
     }
 
-    await this.db.query(
-      `UPDATE admin_approval_requests SET status = $2, approved_by = $3, resolved_at = now() WHERE id = $1`,
-      [id, dto.decision, req.admin!.sub],
-    );
-    await this.audit.log({
-      actorAdminId: req.admin!.sub,
-      actorRoleKeys: req.admin!.roles,
-      action: `approval.${dto.decision}`,
-      targetType: ar.action_type,
-      targetId: ar.target_id,
-      reason: dto.reason,
-      ipAddress: req.ip ?? null,
+    let executedAction: string | null = null;
+    await this.db.withTransaction(async (client) => {
+      await client.query(
+        `UPDATE admin_approval_requests SET status = $2, approved_by = $3, resolved_at = now() WHERE id = $1`,
+        [id, dto.decision, req.admin!.sub],
+      );
+
+      // Auto-execute approved maker-checker action atomically!
+      if (dto.decision === 'approved') {
+        if (ar.action_type === 'hard_purge') {
+          await client.query(
+            `UPDATE users
+             SET name = 'Deleted User', email = NULL, phone = NULL,
+                 account_status = 'deleted', sharing_status = 'offline',
+                 last_location = NULL, pause_note = NULL, updated_at = now()
+             WHERE id = $1`,
+            [ar.target_id],
+          );
+          await client.query(`DELETE FROM location_history WHERE user_id = $1`, [ar.target_id]);
+          await client.query(`DELETE FROM user_devices WHERE user_id = $1`, [ar.target_id]);
+          executedAction = 'user_hard_purged';
+        } else if (ar.action_type === 'refund_high_value') {
+          const p = ar.payload_json;
+          await client.query(
+            `INSERT INTO refunds_disputes (transaction_id, kind, amount_minor_units, currency, reason, requested_by, approved_by, status)
+             SELECT $1::uuid, $2, $3::bigint, currency, $4, $5::uuid, $6::uuid, 'processing'
+             FROM financial_transactions WHERE id = $1::uuid`,
+            [ar.target_id, p.kind ?? 'refund', p.amountMinorUnits ?? 0, ar.reason, ar.requested_by, req.admin!.sub],
+          );
+          executedAction = 'refund_queued_for_processing';
+        } else if (ar.action_type === 'plan_grant_long') {
+          const p = ar.payload_json;
+          const days = Number(p.durationDays ?? 30);
+          const tier = p.planTier === 'plus' ? 'plus' : 'pro';
+          const expiresAt = new Date(Date.now() + days * 86_400_000);
+          await client.query(
+            `INSERT INTO plan_grants (family_id, granted_by, approved_by, plan_tier, grant_category, is_complimentary, bonus_sms_credits, starts_at, expires_at, reason, status)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, true, $6, now(), $7, $8, 'active')`,
+            [ar.target_id, ar.requested_by, req.admin!.sub, tier, p.grantCategory ?? 'promo', Number(p.bonusSmsCredits ?? 0), expiresAt, ar.reason],
+          );
+          await client.query(
+            `UPDATE families SET plan_tier = $2, plan_source = 'admin_grant', plan_expires_at = $3, updated_at = now() WHERE id = $1::uuid`,
+            [ar.target_id, tier, expiresAt],
+          );
+          executedAction = 'long_plan_grant_activated';
+        }
+      }
+
+      await this.audit.log(
+        {
+          actorAdminId: req.admin!.sub,
+          actorRoleKeys: req.admin!.roles,
+          action: `approval.${dto.decision}`,
+          targetType: ar.action_type,
+          targetId: ar.target_id,
+          reason: dto.reason,
+          afterJson: { executedAction },
+          ipAddress: req.ip ?? null,
+        },
+        client,
+      );
     });
-    return { id, status: dto.decision };
+    return { id, status: dto.decision, executedAction };
   }
 
   @RequirePermissions('audit:read')

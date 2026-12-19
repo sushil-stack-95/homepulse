@@ -80,6 +80,30 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
           trailing: const Icon(Icons.chevron_right),
           onTap: widget.onOpenReadiness,
         ),
+        ListTile(
+          leading: const Icon(Icons.workspace_premium, color: Color(0xFF0F766E)),
+          title: const Text('Plans & Care Pass (100% Ad-Free)'),
+          subtitle: const Text('Free ₹0 · Plus ₹49/mo · Pro ₹99/mo · Care Pass ₹29'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showModalBottomSheet<void>(
+            context: context,
+            builder: (ctx) => Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: const [
+                  Text('HomePulse Plans (Ad-Free)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  SizedBox(height: 12),
+                  ListTile(dense: true, title: Text('Free — ₹0 / \$0 / €0'), subtitle: Text('3 members · 1 Safe Zone · On-Demand Ping · Assisted SMS')),
+                  ListTile(dense: true, title: Text('Plus — ₹49 / \$2.99 / €2.49'), subtitle: Text('5 members · 5 Safe Zones · 7d History · 10 Cloud SMS/mo')),
+                  ListTile(dense: true, title: Text('Pro — ₹99 / \$4.99 / €3.99'), subtitle: Text('8 members · Unlimited Zones · 30d History · 50 SMS + 5 Calls/mo')),
+                  ListTile(dense: true, title: Text('Care Pass — ₹29 / \$0.99 / €0.99'), subtitle: Text('One-time: 25 Cloud SMS (IN) / 15 (US/EU) OR 24h Guest Pass')),
+                ],
+              ),
+            ),
+          ),
+        ),
         const Divider(height: 24),
         Text(s.whoViewedMe, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),

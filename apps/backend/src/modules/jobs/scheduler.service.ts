@@ -111,6 +111,18 @@ export class MaintenanceSchedulerService implements OnModuleInit, OnModuleDestro
         this.db.query(`DELETE FROM transparency_logs WHERE expires_at <= now()`),
       ]);
 
+      // 6. Auto-ensure next month's location_history partition exists
+      const nextMonth = new Date();
+      nextMonth.setUTCDate(1);
+      nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+      const afterNext = new Date(nextMonth);
+      afterNext.setUTCMonth(afterNext.getUTCMonth() + 1);
+      const partName = `location_history_${nextMonth.getUTCFullYear()}_${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}`;
+      await this.db.query(
+        `CREATE TABLE IF NOT EXISTS ${partName} PARTITION OF location_history
+         FOR VALUES FROM ('${nextMonth.toISOString()}') TO ('${afterNext.toISOString()}')`,
+      );
+
       const purged = (idem.rowCount ?? 0) + (hist.rowCount ?? 0) + (tlog.rowCount ?? 0);
       this.stats = {
         lastRunAt: new Date().toISOString(),

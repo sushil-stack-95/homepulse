@@ -242,4 +242,29 @@ export class FamiliesController {
     );
     return rows[0];
   }
+
+  /** Live family roster with latest cached pins & battery for Home Map */
+  @Get(':id/members')
+  async listMembers(@Req() req: AuthenticatedRequest, @Param('id') familyId: string) {
+    const callerCheck = await this.db.query(
+      `SELECT 1 FROM family_members WHERE family_id = $1 AND user_id = $2 AND membership_status = 'active'`,
+      [familyId, req.consumer!.sub],
+    );
+    if (!callerCheck.rows[0]) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not a member of this family.' });
+    }
+    const { rows } = await this.db.query(
+      `SELECT u.id AS user_id, u.name, fm.role, fm.membership_status,
+              u.sharing_status, u.paused_until, u.pause_reason, u.pause_note,
+              u.battery_pct, u.last_location_at,
+              CASE WHEN u.sharing_status = 'paused' THEN NULL ELSE ST_Y(u.last_location::geometry) END AS lat,
+              CASE WHEN u.sharing_status = 'paused' THEN NULL ELSE ST_X(u.last_location::geometry) END AS lng
+       FROM family_members fm
+       JOIN users u ON u.id = fm.user_id
+       WHERE fm.family_id = $1 AND fm.membership_status IN ('active', 'pending_approval')
+       ORDER BY (fm.role = 'owner') DESC, fm.created_at ASC`,
+      [familyId],
+    );
+    return rows;
+  }
 }

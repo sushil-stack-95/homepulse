@@ -8,6 +8,7 @@ import 'core/services/push_notification_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/onboarding/permission_onboarding_screen.dart';
 import 'features/home/home_dashboard_screen.dart';
+import 'features/home/home_map_widget.dart';
 import 'features/families/family_screen.dart';
 import 'features/alarms/alarms_screen.dart';
 import 'features/sos/sos_screen.dart';
@@ -44,6 +45,8 @@ class _HomePulseAppState extends State<HomePulseApp> {
   List<String> _readinessMissing = ['battery_optimization'];
   List<FamilySummary> _families = [];
   FamilySummary? _activeFamily;
+  List<MemberRosterItem> _members = [];
+  List<SafeZoneCircle> _safeZones = [];
   List<Map<String, dynamic>> _alarms = [];
   List<Map<String, dynamic>> _transparencyLogs = [];
   String? _activeSosId;
@@ -131,6 +134,34 @@ class _HomePulseAppState extends State<HomePulseApp> {
 
       final alarmsRaw = (await _api.get('/v1/alarms') as List<dynamic>?) ?? [];
       final logsRaw = (await _api.get('/v1/transparency-logs') as List<dynamic>?) ?? [];
+      final targetFam = _activeFamily ?? (parsedFams.isNotEmpty ? parsedFams.first : null);
+      List<MemberRosterItem> loadedMembers = [];
+      List<SafeZoneCircle> loadedZones = [];
+
+      if (targetFam != null) {
+        try {
+          final memRaw = (await _api.get('/v1/families/${targetFam.id}/members') as List<dynamic>?) ?? [];
+          loadedMembers = memRaw.map((e) => e as Map<String, dynamic>).map((m) => MemberRosterItem(
+                userId: m['user_id'].toString(),
+                name: m['name']?.toString() ?? 'Member',
+                role: m['role']?.toString() ?? 'adult',
+                sharingStatus: m['sharing_status']?.toString() ?? 'active',
+                pauseReason: m['pause_reason']?.toString(),
+                batteryPct: (m['battery_pct'] as num?)?.toInt(),
+                lat: (m['lat'] as num?)?.toDouble(),
+                lng: (m['lng'] as num?)?.toDouble(),
+              )).toList();
+
+          final zRaw = (await _api.get('/v1/safe-zones', query: {'familyId': targetFam.id}) as List<dynamic>?) ?? [];
+          loadedZones = zRaw.map((e) => e as Map<String, dynamic>).map((z) => SafeZoneCircle(
+                id: z['id'].toString(),
+                name: z['name']?.toString() ?? 'Safe Zone',
+                lat: (z['lat'] as num).toDouble(),
+                lng: (z['lng'] as num).toDouble(),
+                radiusMeters: (z['radius_meters'] as num).toDouble(),
+              )).toList();
+        } catch (_) {}
+      }
 
       if (!mounted) return;
       setState(() {
@@ -143,7 +174,9 @@ class _HomePulseAppState extends State<HomePulseApp> {
             .map((e) => e.toString())
             .toList();
         _families = parsedFams;
-        _activeFamily = parsedFams.isNotEmpty ? parsedFams.first : null;
+        _activeFamily = targetFam;
+        _members = loadedMembers;
+        _safeZones = loadedZones;
         _alarms = alarmsRaw.cast<Map<String, dynamic>>();
         _transparencyLogs = logsRaw.cast<Map<String, dynamic>>();
       });
@@ -163,36 +196,66 @@ class _HomePulseAppState extends State<HomePulseApp> {
     });
   }
 
-  Future<String> _pingSelf() async {
-    if (_activeFamily == null || _userId.isEmpty) {
+  Future<String> _pingMember(String targetUserId) async {
+    if (_activeFamily == null || targetUserId.isEmpty) {
       return 'Connect backend & select a family circle to send a live ping.';
     }
     try {
-      final fix = await LocationService.instance.getCurrentFix();
-      if (fix != null) {
-        await _api.postIdempotent('/v1/location/update', {
-          'lat': fix.lat,
-          'lng': fix.lng,
-          'accuracyM': fix.accuracyM,
-          'source': 'ping',
-        });
-        if (mounted) {
-          setState(() {
-            _lastLat = fix.lat;
-            _lastLng = fix.lng;
+      if (targetUserId == _userId) {
+        final fix = await LocationService.instance.getCurrentFix();
+        if (fix != null) {
+          await _api.postIdempotent('/v1/location/update', {
+            'lat': fix.lat,
+            'lng': fix.lng,
+            'accuracyM': fix.accuracyM,
+            'source': 'ping',
           });
+          if (mounted) {
+            setState(() {
+              _lastLat = fix.lat;
+              _lastLng = fix.lng;
+            });
+          }
         }
       }
       final res = await _api.postIdempotent('/v1/location/request', {
         'familyId': _activeFamily!.id,
-        'targetUserId': _userId,
+        'targetUserId': targetUserId,
       });
       await _syncDashboardData();
-      return fix != null
-          ? 'Live GPS synced (${fix.lat.toStringAsFixed(4)}, ${fix.lng.toStringAsFixed(4)}) · ${res['status']}'
-          : 'Ping status: ${res['status'] ?? 'SENT'}';
+      return 'Ping status: ${res['status'] ?? 'SENT'}';
     } catch (e) {
       return 'Ping failed: $e';
+    }
+  }
+
+  Future<String> _ringMember(String targetUserId) async {
+    if (_activeFamily == null) return 'Select a family circle first.';
+    try {
+      final res = await _api.postIdempotent('/v1/safety/ring', {
+        'familyId': _activeFamily!.id,
+        'targetUserId': targetUserId,
+      });
+      return 'Ring sent! (Used today: ${res['usedToday']})';
+    } catch (e) {
+      return 'Ring failed: $e';
+    }
+  }
+
+  Future<String> _createSafeZone(String name, int radiusMeters) async {
+    if (_activeFamily == null) return 'Select a family circle first.';
+    try {
+      await _api.postIdempotent('/v1/safe-zones', {
+        'familyId': _activeFamily!.id,
+        'name': name,
+        'lat': _lastLat,
+        'lng': _lastLng,
+        'radiusMeters': radiusMeters,
+      });
+      await _syncDashboardData();
+      return 'Safe Zone "$name" (${radiusMeters}m) saved!';
+    } catch (e) {
+      return 'Safe Zone error: $e';
     }
   }
 
@@ -421,18 +484,26 @@ class _HomePulseAppState extends State<HomePulseApp> {
           final pages = [
             HomeDashboardScreen(
               strings: s,
+              userId: _userId,
               userName: _userName,
               families: _families,
               activeFamily: _activeFamily,
+              members: _members,
+              safeZones: _safeZones,
               sharingStatus: _sharingStatus,
               pauseReason: _pauseReason,
               readinessScore: _readinessScore,
               readinessMissing: _readinessMissing,
               lastLat: _lastLat,
               lastLng: _lastLng,
-              onSelectFamily: (f) => setState(() => _activeFamily = f),
+              onSelectFamily: (f) async {
+                setState(() => _activeFamily = f);
+                await _syncDashboardData();
+              },
               onUpdateStatus: _updateStatus,
-              onPingSelf: _pingSelf,
+              onPingMember: _pingMember,
+              onRingMember: _ringMember,
+              onCreateSafeZone: _createSafeZone,
               onOpenFamilies: openFamilies,
               onOpenReadiness: openReadiness,
             ),

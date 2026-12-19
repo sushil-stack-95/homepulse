@@ -15,6 +15,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
 import { DatabaseService } from '../../infra/database.service';
+import { RedisService } from '../../infra/redis.service';
 import { SmsRegion, SmsRouterService } from '../../providers/sms/sms-gateway';
 import { PushService } from '../../providers/push/push.service';
 import { IdempotencyService } from '../../common/services/idempotency.service';
@@ -111,6 +112,26 @@ class StartTripDto {
   watcherUserIds?: string[];
 }
 
+class RingPhoneDto {
+  @IsString()
+  familyId!: string;
+
+  @IsString()
+  targetUserId!: string;
+}
+
+class UnplannedStopDto {
+  @IsString()
+  familyId!: string;
+
+  @IsIn(['self_prompt', 'escalate'])
+  stage!: 'self_prompt' | 'escalate';
+
+  @IsOptional()
+  @IsNumber()
+  stationaryMinutes?: number;
+}
+
 @ApiTags('Consumer Safety & Alarms')
 @ApiBearerAuth()
 @UseGuards(ConsumerJwtGuard)
@@ -118,6 +139,7 @@ class StartTripDto {
 export class SafetyController {
   constructor(
     private readonly db: DatabaseService,
+    private readonly redis: RedisService,
     private readonly sms: SmsRouterService,
     private readonly push: PushService,
     private readonly idempotency: IdempotencyService,
@@ -425,5 +447,69 @@ export class SafetyController {
       [id, req.consumer!.sub],
     );
     return rows[0] ?? null;
+  }
+
+  /** Ring My Phone — 3/day cap on Free, Unlimited (rate-limited) on Plus/Pro */
+  @Post('safety/ring')
+  async ringPhone(@Req() req: AuthenticatedRequest, @Body() dto: RingPhoneDto) {
+    const callerId = req.consumer!.sub;
+    const famRes = await this.db.query<{ plan_tier: 'free' | 'plus' | 'pro' }>(
+      `SELECT f.plan_tier FROM families f
+       JOIN family_members fm ON fm.family_id = f.id
+       WHERE f.id = $1 AND fm.user_id = $2 AND fm.membership_status = 'active'`,
+      [dto.familyId, callerId],
+    );
+    if (!famRes.rows[0]) {
+      throw new ForbiddenException({ code: 'NOT_FAMILY_MEMBER', message: 'Not an active member of this circle.' });
+    }
+
+    const dayKey = `ring_cnt:${callerId}:${new Date().toISOString().slice(0, 10)}`;
+    const used = Number((await this.redis.get(dayKey)) ?? '0');
+    if (famRes.rows[0].plan_tier === 'free' && used >= 3) {
+      throw new ForbiddenException({
+        code: 'RING_LIMIT_REACHED',
+        message: 'Free tier allows 3 Ring My Phone requests per day. Upgrade to Plus/Pro for unlimited.',
+      });
+    }
+
+    const tokens = await this.db.query<{ push_token: string }>(
+      `SELECT push_token FROM user_devices WHERE user_id = $1 AND revoked_at IS NULL AND push_token IS NOT NULL`,
+      [dto.targetUserId],
+    );
+    const pushOut = await this.push.sendDataPush({
+      tokens: tokens.rows.map((t) => t.push_token),
+      type: 'SHARED_ALARM',
+      priority: 'high',
+      data: { kind: 'RING_MY_PHONE', family_id: dto.familyId, is_loud: 'true' },
+    });
+    await this.redis.set(dayKey, String(used + 1), 86_400);
+    return { status: 'RING_SENT', usedToday: used + 1, push: pushOut };
+  }
+
+  /** 2-Step Unplanned Stop Check-in */
+  @Post('safety/unplanned-stop')
+  async unplannedStop(@Req() req: AuthenticatedRequest, @Body() dto: UnplannedStopDto) {
+    const userId = req.consumer!.sub;
+    if (dto.stage === 'self_prompt') {
+      return { stage: 'self_prompt', prompt: 'Sab theek hai? / Are you okay?', graceSeconds: 180 };
+    }
+    const tokens = await this.db.query<{ push_token: string }>(
+      `SELECT DISTINCT ud.push_token FROM user_devices ud
+       JOIN family_members fm ON fm.user_id = ud.user_id
+       WHERE fm.family_id = $1 AND fm.user_id <> $2 AND fm.membership_status = 'active'
+         AND ud.revoked_at IS NULL AND ud.push_token IS NOT NULL`,
+      [dto.familyId, userId],
+    );
+    const pushOut = await this.push.sendDataPush({
+      tokens: tokens.rows.map((t) => t.push_token),
+      type: 'SOS_ALERT',
+      priority: 'high',
+      data: {
+        kind: 'UNPLANNED_STOP',
+        family_id: dto.familyId,
+        stationary_minutes: String(dto.stationaryMinutes ?? 15),
+      },
+    });
+    return { stage: 'escalated', alertedDevices: pushOut.sentCount };
   }
 }

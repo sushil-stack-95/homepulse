@@ -114,6 +114,29 @@ export class BillingController {
         throw new UnauthorizedException({ code: 'INVALID_SIGNATURE', message: 'Invalid Razorpay webhook signature.' });
       }
     }
-    return { received: true, verified: Boolean(env.razorpayWebhookSecret), event: body.event ?? 'unknown' };
+    // Persist payment.captured idempotently into financial_transactions
+    const event = body.event as string | undefined;
+    const payload = body.payload as { payment?: { entity?: Record<string, unknown> } } | undefined;
+    const pay = payload?.payment?.entity;
+    let persisted = false;
+    if (event === 'payment.captured' && pay && typeof pay.id === 'string') {
+      const gross = Number(pay.amount ?? 0);
+      const notes = (pay.notes ?? {}) as Record<string, string>;
+      const tax = Math.round(gross - gross / 1.18);
+      const fee = Math.round(gross * 0.02);
+      const net = Math.max(0, gross - tax - fee);
+      await this.db.query(
+        `INSERT INTO financial_transactions
+         (family_id, provider, provider_tx_id, tx_type, country_code, currency,
+          gross_minor_units, tax_minor_units, tax_type, store_fee_minor_units, net_minor_units,
+          fx_rate_to_inr, fx_rate_to_usd, reconciliation_status, status, occurred_at)
+         VALUES ($1::uuid, 'razorpay', $2, $3, 'IN', 'INR', $4, $5, 'GST_IN', $6, $7, 1, 0.011765, 'pending_payout', 'succeeded', now())
+         ON CONFLICT (provider_tx_id) DO NOTHING`,
+        [notes.family_id || null, pay.id, notes.tx_type || 'care_pass', gross, tax, fee, net],
+      );
+      persisted = true;
+    }
+
+    return { received: true, verified: Boolean(env.razorpayWebhookSecret), persisted, event: event ?? 'unknown' };
   }
 }
