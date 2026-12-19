@@ -87,6 +87,13 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    location /downloads/ {
+        alias /opt/homepulse/infra/downloads/;
+        autoindex off;
+        default_type application/vnd.android.package-archive;
+        add_header Content-Disposition 'attachment';
+    }
+
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;

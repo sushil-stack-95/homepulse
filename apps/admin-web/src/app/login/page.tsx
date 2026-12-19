@@ -106,6 +106,13 @@ export default function AdminLoginPage() {
             {loading ? 'Signing in...' : 'Sign In Securely'}
           </button>
         </form>
+
+        <div className="mt-5 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+          Looking for the mobile app?{' '}
+          <a href="/downloads/homepulse-android.apk" download="HomePulse-Android.apk" className="font-semibold text-teal-700 hover:underline">
+            Download Android APK
+          </a>
+        </div>
       </div>
     </div>
   );
