@@ -1,8 +1,9 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Lock, ShieldCheck, X } from 'lucide-react';
 import { AdminSession, apiFetch, setStoredSession } from '@/lib/api';
 
 export default function AdminLoginPage() {
@@ -40,8 +41,16 @@ export default function AdminLoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-900 px-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
-        <div className="mb-6 flex items-center gap-3">
+      <div className="relative w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
+        <Link
+          href="/"
+          aria-label="Close login and return home"
+          title="Back to Home"
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+        >
+          <X className="h-5 w-5" />
+        </Link>
+        <div className="mb-6 flex items-center gap-3 pr-8">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-700 text-white">
             <ShieldCheck className="h-6 w-6" />
           </div>
