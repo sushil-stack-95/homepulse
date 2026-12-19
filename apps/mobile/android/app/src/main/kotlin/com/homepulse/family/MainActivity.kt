@@ -1,4 +1,4 @@
-package com.homepulse.homepulse_mobile
+package com.homepulse.family
 
 import io.flutter.embedding.android.FlutterActivity
 
