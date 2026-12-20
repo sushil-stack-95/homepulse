@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import {
+  Apple,
   BellRing,
   Download,
   Lock,
@@ -46,26 +47,27 @@ export default function HomePage() {
           one-tap SOS — built to protect your battery and your privacy.
         </p>
 
-        <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <a
             href={APK_URL}
             download="HomePulse-Android.apk"
             className="inline-flex items-center gap-2.5 rounded-xl bg-teal-500 px-7 py-3.5 text-sm font-bold text-slate-950 shadow-lg shadow-teal-500/25 transition hover:bg-teal-400"
           >
             <Download className="h-5 w-5" />
-            Download Android App (APK)
+            Download Android (APK)
           </a>
-          <ShareAppButton />
           <Link
-            href="/login"
-            className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
+            href="/ios"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-white/20"
           >
-            Admin Console
+            <Apple className="h-5 w-5" />
+            Download for iOS (Beta)
           </Link>
+          <ShareAppButton />
         </div>
 
         <div className="mt-3 text-xs text-slate-400">
-          Version <strong className="text-slate-200">v0.1.0 Beta</strong> · Android (arm64-v8a) · ~88 MB · Live API:{' '}
+          Version <strong className="text-slate-200">v0.1.0 Beta</strong> · Android (arm64-v8a) &amp; iOS (CI IPA/TestFlight) · Live API:{' '}
           <code className="text-teal-300">homepulse.vibears.in</code>
         </div>
 
@@ -102,6 +104,16 @@ export default function HomePage() {
           </p>
         </div>
       </main>
+
+      <footer className="border-t border-white/10 py-6 text-center text-xs text-slate-400">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-5 px-6">
+          <Link href="/privacy" className="hover:text-teal-300">Privacy Policy</Link>
+          <Link href="/terms" className="hover:text-teal-300">Terms of Service</Link>
+          <Link href="/delete-account" className="hover:text-teal-300">Delete Account &amp; Data</Link>
+          <Link href="/ios" className="hover:text-teal-300">iOS Beta</Link>
+          <Link href="/login" className="hover:text-teal-300">Admin Console</Link>
+        </div>
+      </footer>
     </div>
   );
 }

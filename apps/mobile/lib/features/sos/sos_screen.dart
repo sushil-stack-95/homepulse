@@ -9,6 +9,7 @@ class SosAndSafetyScreen extends StatefulWidget {
     super.key,
     required this.strings,
     this.activeIncidentId,
+    this.emergencyPhone = '112',
     required this.onTriggerSos,
     required this.onResolveSos,
     required this.onStartTrip,
@@ -16,6 +17,7 @@ class SosAndSafetyScreen extends StatefulWidget {
 
   final AppStrings strings;
   final String? activeIncidentId;
+  final String emergencyPhone;
   final Future<String> Function() onTriggerSos;
   final Future<String> Function() onResolveSos;
   final Future<String> Function(String destinationLabel) onStartTrip;
@@ -179,7 +181,13 @@ class _SosAndSafetyScreenState extends State<SosAndSafetyScreen> {
         const SizedBox(height: 12),
         Row(
           children: [
-            Expanded(child: OutlinedButton.icon(onPressed: () => _openDialer('112'), icon: const Icon(Icons.call), label: const Text('Call 112'))),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _openDialer(widget.emergencyPhone),
+                icon: const Icon(Icons.call),
+                label: Text('Call ${widget.emergencyPhone}'),
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(child: OutlinedButton.icon(onPressed: _assistedSms, icon: const Icon(Icons.sms), label: const Text('Assisted SMS'))),
           ],

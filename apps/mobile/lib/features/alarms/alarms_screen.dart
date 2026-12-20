@@ -15,7 +15,7 @@ class AlarmsScreen extends StatefulWidget {
   final List<Map<String, dynamic>> alarms;
   final Future<String> Function(String message, bool isLoud) onCreateAlarm;
   final Future<String> Function(String alarmId, String status) onRespondAlarm;
-  final Future<String> Function(String label, bool caregiverConsent) onCreateMedicine;
+  final Future<String> Function(String label, String scheduleCron, String? dosageNote, bool caregiverConsent) onCreateMedicine;
 
   @override
   State<AlarmsScreen> createState() => _AlarmsScreenState();
@@ -25,7 +25,9 @@ class _AlarmsScreenState extends State<AlarmsScreen> {
   String _selectedPreset = 'Heading home';
   bool _isLoud = true;
   bool _medicineCaregiverConsent = false;
+  TimeOfDay _medTime = const TimeOfDay(hour: 9, minute: 0);
   final TextEditingController _medCtrl = TextEditingController();
+  final TextEditingController _dosageCtrl = TextEditingController();
 
   static const _presets = [
     'Heading home',
@@ -43,6 +45,7 @@ class _AlarmsScreenState extends State<AlarmsScreen> {
   @override
   void dispose() {
     _medCtrl.dispose();
+    _dosageCtrl.dispose();
     super.dispose();
   }
 
@@ -121,6 +124,30 @@ class _AlarmsScreenState extends State<AlarmsScreen> {
             isDense: true,
           ),
         ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _dosageCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'Dosage note (optional)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await showTimePicker(context: context, initialTime: _medTime);
+                if (picked != null && mounted) setState(() => _medTime = picked);
+              },
+              icon: const Icon(Icons.schedule, size: 18),
+              label: Text(_medTime.format(context)),
+            ),
+          ],
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Notify caregiver if dose missed (Pro)'),
@@ -131,8 +158,11 @@ class _AlarmsScreenState extends State<AlarmsScreen> {
         OutlinedButton.icon(
           onPressed: () async {
             if (_medCtrl.text.trim().isEmpty) return;
-            final res = await widget.onCreateMedicine(_medCtrl.text.trim(), _medicineCaregiverConsent);
+            final cron = '${_medTime.minute} ${_medTime.hour} * * *';
+            final dosage = _dosageCtrl.text.trim().isEmpty ? null : _dosageCtrl.text.trim();
+            final res = await widget.onCreateMedicine(_medCtrl.text.trim(), cron, dosage, _medicineCaregiverConsent);
             _medCtrl.clear();
+            _dosageCtrl.clear();
             _toast(res);
           },
           icon: const Icon(Icons.medication),

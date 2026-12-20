@@ -7,15 +7,21 @@ class FamilyScreen extends StatefulWidget {
   const FamilyScreen({
     super.key,
     required this.activeFamily,
+    this.members = const [],
     required this.onCreateFamily,
     required this.onJoinFamily,
+    this.onApproveMember,
+    this.onDeclineMember,
     required this.onCreateGuestPass,
     required this.onLeaveFamily,
   });
 
   final FamilySummary? activeFamily;
+  final List<MemberRosterItem> members;
   final Future<String> Function(String name) onCreateFamily;
   final Future<String> Function(String inviteCode) onJoinFamily;
+  final Future<String> Function(String membershipId)? onApproveMember;
+  final Future<String> Function(String userId)? onDeclineMember;
   final Future<String> Function(String guestUserId) onCreateGuestPass;
   final Future<String> Function() onLeaveFamily;
 
@@ -67,11 +73,62 @@ class _FamilyScreenState extends State<FamilyScreen> {
   @override
   Widget build(BuildContext context) {
     final code = widget.activeFamily?.inviteCode ?? '—';
+    final isOwner = widget.activeFamily?.role == 'owner';
+    final pendingMembers = widget.members.where((m) => m.membershipStatus == 'pending_approval').toList();
+
     return Scaffold(
       appBar: AppBar(title: const Text('Families & Invites')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (isOwner && pendingMembers.isNotEmpty) ...[
+            Card(
+              color: const Color(0xFFFFFBEB),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Pending Join Requests (${pendingMembers.length})',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF92400E)),
+                    ),
+                    const SizedBox(height: 8),
+                    ...pendingMembers.map(
+                      (m) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(child: Text(m.name.isNotEmpty ? m.name[0].toUpperCase() : '?')),
+                        title: Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('Waiting for owner approval'),
+                        trailing: Wrap(
+                          spacing: 6,
+                          children: [
+                            if (widget.onApproveMember != null && m.membershipId.isNotEmpty)
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0F766E),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                ),
+                                onPressed: () async => _toast(await widget.onApproveMember!(m.membershipId)),
+                                child: const Text('Approve', style: TextStyle(fontSize: 12)),
+                              ),
+                            if (widget.onDeclineMember != null)
+                              TextButton(
+                                onPressed: () async => _toast(await widget.onDeclineMember!(m.userId)),
+                                child: const Text('Decline', style: TextStyle(fontSize: 12, color: Color(0xFFDC2626))),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           Card(
             color: const Color(0xFFF0FDFA),
             child: Padding(

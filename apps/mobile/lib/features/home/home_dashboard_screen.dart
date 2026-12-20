@@ -21,9 +21,11 @@ class FamilySummary {
 
 class MemberRosterItem {
   const MemberRosterItem({
+    this.membershipId = '',
     required this.userId,
     required this.name,
     required this.role,
+    this.membershipStatus = 'active',
     required this.sharingStatus,
     this.pauseReason,
     this.batteryPct,
@@ -31,9 +33,11 @@ class MemberRosterItem {
     this.lng,
   });
 
+  final String membershipId;
   final String userId;
   final String name;
   final String role;
+  final String membershipStatus;
   final String sharingStatus;
   final String? pauseReason;
   final int? batteryPct;

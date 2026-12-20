@@ -52,6 +52,11 @@ class HomeMapWidget extends StatelessWidget {
   final List<SafeZoneCircle> safeZones;
 
   static const bool useGoogleMaps = bool.fromEnvironment('ENABLE_GOOGLE_MAPS', defaultValue: false);
+  // Production tip: pass a commercial tile host (MapTiler/Stadia/Geoapify) via --dart-define=MAP_TILE_URL=...
+  static const String tileUrlTemplate = String.fromEnvironment(
+    'MAP_TILE_URL',
+    defaultValue: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +119,7 @@ class HomeMapWidget extends StatelessWidget {
               ),
               children: [
                 TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  urlTemplate: tileUrlTemplate,
                   userAgentPackageName: 'com.homepulse.family',
                 ),
                 CircleLayer(

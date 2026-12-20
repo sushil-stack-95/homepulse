@@ -254,7 +254,7 @@ export class FamiliesController {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not a member of this family.' });
     }
     const { rows } = await this.db.query(
-      `SELECT u.id AS user_id, u.name, fm.role, fm.membership_status,
+      `SELECT fm.id AS membership_id, u.id AS user_id, u.name, fm.role, fm.membership_status,
               u.sharing_status, u.paused_until, u.pause_reason, u.pause_note,
               u.battery_pct, u.last_location_at,
               CASE WHEN u.sharing_status = 'paused' THEN NULL ELSE ST_Y(u.last_location::geometry) END AS lat,

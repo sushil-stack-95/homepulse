@@ -7,10 +7,12 @@ import {
   Headers,
   Param,
   Post,
+  RawBodyRequest,
   Req,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsString } from 'class-validator';
 import { env } from '../../config/env';
@@ -97,15 +99,17 @@ export class BillingController {
   @Post('razorpay-webhook')
   async razorpayWebhook(
     @Headers('x-razorpay-signature') signature: string | undefined,
+    @Req() req: RawBodyRequest<Request>,
     @Body() body: Record<string, unknown>,
   ) {
     if (env.razorpayWebhookSecret) {
       if (!signature) {
         throw new UnauthorizedException({ code: 'MISSING_SIGNATURE', message: 'Missing Razorpay webhook signature.' });
       }
+      const rawPayload = req.rawBody ? req.rawBody : Buffer.from(JSON.stringify(body), 'utf8');
       const expected = crypto
         .createHmac('sha256', env.razorpayWebhookSecret)
-        .update(JSON.stringify(body))
+        .update(rawPayload)
         .digest('hex');
       if (
         expected.length !== signature.length ||

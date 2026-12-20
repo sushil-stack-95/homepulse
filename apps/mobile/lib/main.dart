@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/l10n/strings.dart';
 import 'core/network/api_client.dart';
@@ -38,7 +39,8 @@ class _HomePulseAppState extends State<HomePulseApp> {
 
   // Live synced state from NestJS Backend
   String _userId = '';
-  String _userName = 'Aarav Sharma';
+  String _userName = kDebugMode ? 'Aarav Sharma' : 'HomePulse User';
+  String _countryCode = 'IN';
   String _sharingStatus = 'active';
   String? _pauseReason;
   int _readinessScore = 4;
@@ -53,12 +55,25 @@ class _HomePulseAppState extends State<HomePulseApp> {
   double _lastLat = 26.8467;
   double _lastLng = 80.9462;
 
+  String get _emergencyPhone {
+    switch (_countryCode.toUpperCase()) {
+      case 'US':
+      case 'CA':
+        return '911';
+      case 'GB':
+      case 'UK':
+        return '999';
+      default:
+        return '112';
+    }
+  }
+
   void _toggleLang() => setState(() => _lang = _lang == 'en' ? 'hi' : 'en');
 
   Future<void> _handleSignIn(String provider, bool _) async {
     try {
-      String name = 'Aarav Sharma';
-      String email = 'aarav@demo.homepulse.app';
+      String? name;
+      String? email;
       String? idToken;
 
       if (provider == 'google') {
@@ -70,11 +85,21 @@ class _HomePulseAppState extends State<HomePulseApp> {
         }
       }
 
+      if (email == null) {
+        if (kDebugMode) {
+          name = 'Aarav Sharma';
+          email = 'aarav@demo.homepulse.app';
+        } else {
+          // Never silently fall back to a demo account in production release builds!
+          return;
+        }
+      }
+
       final res = await _api.postIdempotent('/v1/auth/login', {
         'provider': provider,
-        'name': name,
+        'name': name ?? 'HomePulse User',
         'email': email,
-        'countryCode': 'IN',
+        'countryCode': _countryCode,
         'ageVerifiedBand': '18_plus',
         if (idToken != null) 'idToken': idToken,
       });
@@ -84,10 +109,11 @@ class _HomePulseAppState extends State<HomePulseApp> {
         await _initPushNotifications();
         await _syncDashboardData();
       }
+      if (mounted) setState(() => _loggedIn = true);
     } catch (_) {
-      // Allow UI preview gracefully if backend is offline (e.g., widget tests / emulator off)
+      // In debug/widget tests allow preview; in release builds keep user on login screen
+      if (kDebugMode && mounted) setState(() => _loggedIn = true);
     }
-    if (mounted) setState(() => _loggedIn = true);
   }
 
   Future<void> _initPushNotifications() async {
@@ -142,9 +168,11 @@ class _HomePulseAppState extends State<HomePulseApp> {
         try {
           final memRaw = (await _api.get('/v1/families/${targetFam.id}/members') as List<dynamic>?) ?? [];
           loadedMembers = memRaw.map((e) => e as Map<String, dynamic>).map((m) => MemberRosterItem(
+                membershipId: m['membership_id']?.toString() ?? '',
                 userId: m['user_id'].toString(),
                 name: m['name']?.toString() ?? 'Member',
                 role: m['role']?.toString() ?? 'adult',
+                membershipStatus: m['membership_status']?.toString() ?? 'active',
                 sharingStatus: m['sharing_status']?.toString() ?? 'active',
                 pauseReason: m['pause_reason']?.toString(),
                 batteryPct: (m['battery_pct'] as num?)?.toInt(),
@@ -167,6 +195,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
       setState(() {
         _userId = user?['id']?.toString() ?? _userId;
         _userName = user?['name']?.toString() ?? _userName;
+        _countryCode = user?['country_code']?.toString() ?? _countryCode;
         _sharingStatus = user?['sharing_status']?.toString() ?? _sharingStatus;
         _pauseReason = user?['pause_reason']?.toString();
         _readinessScore = (readiness?['score'] as num?)?.toInt() ?? _readinessScore;
@@ -359,15 +388,38 @@ class _HomePulseAppState extends State<HomePulseApp> {
     }
   }
 
-  Future<String> _createMedicine(String label, bool caregiverConsent) async {
+  Future<String> _approveMember(String membershipId) async {
+    if (_activeFamily == null) return 'No active family.';
+    try {
+      await _api.postIdempotent('/v1/families/${_activeFamily!.id}/members/$membershipId/approve', {});
+      await _syncDashboardData();
+      return 'Member approved and added to your circle!';
+    } catch (e) {
+      return 'Approve failed: $e';
+    }
+  }
+
+  Future<String> _declineMember(String targetUserId) async {
+    if (_activeFamily == null) return 'No active family.';
+    try {
+      await _api.delete('/v1/families/${_activeFamily!.id}/members/$targetUserId');
+      await _syncDashboardData();
+      return 'Join request declined.';
+    } catch (e) {
+      return 'Decline failed: $e';
+    }
+  }
+
+  Future<String> _createMedicine(String label, String scheduleCron, String? dosageNote, bool caregiverConsent) async {
     try {
       await _api.postIdempotent('/v1/medicine-reminders', {
         'familyId': _activeFamily?.id,
         'label': label,
-        'scheduleCron': '0 9 * * *',
+        'scheduleCron': scheduleCron,
+        if (dosageNote != null) 'dosageNote': dosageNote,
         'notifyCaregiversOnMiss': caregiverConsent,
       });
-      return 'Medicine reminder saved.';
+      return 'Medicine reminder saved ($scheduleCron).';
     } catch (e) {
       return 'Medicine error: $e';
     }
@@ -447,6 +499,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
     } else if (_seniorMode) {
       home = SeniorHomeScreen(
         strings: s,
+        emergencyPhone: _emergencyPhone,
         onTriggerSos: () async => _triggerSos(),
         onMarkSafe: () async {
           await _resolveSos();
@@ -472,8 +525,11 @@ class _HomePulseAppState extends State<HomePulseApp> {
               MaterialPageRoute(
                 builder: (_) => FamilyScreen(
                   activeFamily: _activeFamily,
+                  members: _members,
                   onCreateFamily: _createFamily,
                   onJoinFamily: _joinFamily,
+                  onApproveMember: _approveMember,
+                  onDeclineMember: _declineMember,
                   onCreateGuestPass: _createGuestPass,
                   onLeaveFamily: _leaveFamily,
                 ),
@@ -517,6 +573,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
             SosAndSafetyScreen(
               strings: s,
               activeIncidentId: _activeSosId,
+              emergencyPhone: _emergencyPhone,
               onTriggerSos: _triggerSos,
               onResolveSos: _resolveSos,
               onStartTrip: _startTrip,
