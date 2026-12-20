@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { PasswordInput } from '@/components/PasswordInput';
 
 interface FlagRow {
   key: string;
@@ -141,7 +142,7 @@ export default function SettingsPage() {
             <h2 className="text-sm font-bold text-slate-900">Add Internal Admin User</h2>
             <input required placeholder="Full Name" value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded border px-2.5 py-1.5 text-xs" />
             <input required type="email" placeholder="Work Email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="w-full rounded border px-2.5 py-1.5 text-xs" />
-            <input required minLength={12} type="password" placeholder="Password (min 12 chars)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded border px-2.5 py-1.5 text-xs" />
+            <PasswordInput compact required minLength={12} placeholder="Password (min 12 chars)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded border px-2.5 py-1.5 text-xs" />
             <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className="w-full rounded border px-2.5 py-1.5 text-xs">
               <option value="support_agent">Support Agent</option>
               <option value="ops_admin">Operations Admin</option>

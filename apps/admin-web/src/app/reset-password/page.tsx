@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { PasswordInput } from '@/components/PasswordInput';
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -92,8 +93,7 @@ function ResetPasswordForm() {
         <label className="mb-1 block text-xs font-semibold text-slate-700">
           New Password (min 12 characters)
         </label>
-        <input
-          type="password"
+        <PasswordInput
           required
           minLength={12}
           autoComplete="new-password"
@@ -107,8 +107,7 @@ function ResetPasswordForm() {
         <label className="mb-1 block text-xs font-semibold text-slate-700">
           Confirm New Password
         </label>
-        <input
-          type="password"
+        <PasswordInput
           required
           minLength={12}
           autoComplete="new-password"
