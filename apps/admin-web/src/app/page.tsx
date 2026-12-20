@@ -8,6 +8,7 @@ import {
   Smartphone,
   Siren,
 } from 'lucide-react';
+import ShareAppButton from '@/components/ShareAppButton';
 
 const APK_URL = '/downloads/homepulse-android.apk';
 
@@ -54,11 +55,12 @@ export default function HomePage() {
             <Download className="h-5 w-5" />
             Download Android App (APK)
           </a>
+          <ShareAppButton />
           <Link
             href="/login"
             className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
           >
-            Open Admin &amp; Finance Console
+            Admin Console
           </Link>
         </div>
 

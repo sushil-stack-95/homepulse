@@ -35,7 +35,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
   Future<void> _shareViaWhatsApp() async {
     final code = widget.activeFamily?.inviteCode ?? 'HMP-XXXXXXXX';
     final text = Uri.encodeComponent(
-      'Join our private HomePulse family circle (no ads, mutual check-ins)! Invite code: $code',
+      'Join our private HomePulse family circle (no ads, mutual check-ins)!\nDownload app: https://homepulse.vibears.in\nInvite code: $code',
     );
     final uri = Uri.parse('https://wa.me/?text=$text');
     if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);

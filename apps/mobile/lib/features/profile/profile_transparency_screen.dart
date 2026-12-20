@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/strings.dart';
 
 class ProfileTransparencyScreen extends StatefulWidget {
@@ -41,6 +43,52 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _shareApp() async {
+    const shareMsg =
+        'HomePulse — Private, ad-free family safety, shared alarms, safe zones & one-tap SOS. Download Android APK: https://homepulse.vibears.in';
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Share HomePulse App', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            const Text(
+              'Send the direct download link to your family & friends (100% ad-free).',
+              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
+              onPressed: () async {
+                final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(shareMsg)}');
+                if (await canLaunchUrl(uri)) {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.chat),
+              label: const Text('Share via WhatsApp'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(const ClipboardData(text: shareMsg));
+                if (ctx.mounted) Navigator.pop(ctx);
+                _toast('Download link copied to clipboard!');
+              },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy Download Link'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
@@ -79,6 +127,13 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
           title: const Text('Safety Readiness Check'),
           trailing: const Icon(Icons.chevron_right),
           onTap: widget.onOpenReadiness,
+        ),
+        ListTile(
+          leading: const Icon(Icons.share, color: Color(0xFF0F766E)),
+          title: const Text('Share HomePulse App'),
+          subtitle: const Text('Send APK download link via WhatsApp or copy link'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _shareApp,
         ),
         ListTile(
           leading: const Icon(Icons.workspace_premium, color: Color(0xFF0F766E)),
