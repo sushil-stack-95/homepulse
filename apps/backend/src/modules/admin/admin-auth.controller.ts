@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  Logger,
   Post,
   Req,
   Res,
@@ -16,9 +18,20 @@ import { env } from '../../config/env';
 import { DatabaseService } from '../../infra/database.service';
 import { RedisService } from '../../infra/redis.service';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../../providers/email/email.service';
 import { AdminJwtGuard, AuthenticatedRequest } from '../../common/guards/auth.guards';
-import { decryptSecret, verifyPassword } from '../../common/utils/crypto';
+import {
+  decryptSecret,
+  generateResetToken,
+  hashPassword,
+  hashResetToken,
+  verifyPassword,
+} from '../../common/utils/crypto';
 import { verifyTotpCode } from '../../common/utils/totp';
+
+const RESET_TOKEN_TTL_MINUTES = 30;
+const RESET_RATE_LIMIT_MAX = 3;
+const RESET_RATE_LIMIT_WINDOW_SEC = 15 * 60;
 
 class AdminLoginDto {
   @IsEmail()
@@ -33,14 +46,32 @@ class AdminLoginDto {
   totpCode?: string;
 }
 
+class AdminForgotPasswordDto {
+  @IsEmail()
+  email!: string;
+}
+
+class AdminResetPasswordDto {
+  @IsString()
+  @MinLength(20)
+  token!: string;
+
+  @IsString()
+  @MinLength(12)
+  newPassword!: string;
+}
+
 @ApiTags('Admin Auth')
 @Controller('v1/admin/auth')
 export class AdminAuthController {
+  private readonly logger = new Logger(AdminAuthController.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly jwt: JwtService,
     private readonly redis: RedisService,
     private readonly audit: AuditService,
+    private readonly email: EmailService,
   ) {}
 
   @Post('login')
@@ -126,6 +157,162 @@ export class AdminAuthController {
     return {
       accessToken,
       admin: { id: admin.id, email: admin.email, fullName: admin.full_name, roles, permissions },
+    };
+  }
+
+  @Post('forgot-password')
+  async forgotPassword(
+    @Body() dto: AdminForgotPasswordDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const email = dto.email.trim().toLowerCase();
+    const genericResponse = {
+      message: 'If an active admin account exists for that email, a password reset link has been sent.',
+    };
+
+    // Soft per-email rate limit in Redis (prevents abuse / spam)
+    const rlKey = `reset_pw_rl:admin:${email}`;
+    const currentCount = Number((await this.redis.get(rlKey)) ?? '0');
+    if (currentCount >= RESET_RATE_LIMIT_MAX) {
+      return genericResponse;
+    }
+    await this.redis.set(rlKey, String(currentCount + 1), RESET_RATE_LIMIT_WINDOW_SEC);
+
+    const userRes = await this.db.query<{
+      id: string;
+      email: string;
+      full_name: string;
+      status: string;
+    }>(
+      `SELECT id, email, full_name, status FROM admin_users WHERE email = $1`,
+      [email],
+    );
+    const admin = userRes.rows[0];
+    if (!admin || admin.status !== 'active') {
+      return genericResponse;
+    }
+
+    const { rawToken, tokenHash } = generateResetToken();
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000);
+
+    await this.db.withTransaction(async (client) => {
+      // Invalidate any previous unused reset links for this admin
+      await client.query(
+        `UPDATE admin_password_reset_tokens
+         SET used_at = now()
+         WHERE admin_user_id = $1 AND used_at IS NULL`,
+        [admin.id],
+      );
+      await client.query(
+        `INSERT INTO admin_password_reset_tokens (admin_user_id, token_hash, expires_at, request_ip)
+         VALUES ($1, $2, $3, $4::inet)`,
+        [admin.id, tokenHash, expiresAt, req.ip ?? null],
+      );
+      await this.audit.log(
+        {
+          actorAdminId: admin.id,
+          actorRoleKeys: [],
+          action: 'admin.password_reset_requested',
+          targetType: 'admin_user',
+          targetId: admin.id,
+          ipAddress: req.ip ?? null,
+          userAgent: req.headers['user-agent'] ?? null,
+        },
+        client,
+      );
+    });
+
+    const resetUrl = `${env.adminWebBaseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    try {
+      await this.email.sendAdminPasswordResetEmail({
+        to: admin.email,
+        fullName: admin.full_name,
+        resetUrl,
+        expiresMinutes: RESET_TOKEN_TTL_MINUTES,
+      });
+    } catch (err) {
+      this.logger.error(`Failed to send password reset email: ${(err as Error).message}`);
+    }
+
+    return genericResponse;
+  }
+
+  @Post('reset-password')
+  async resetPassword(
+    @Body() dto: AdminResetPasswordDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const tokenHash = hashResetToken(dto.token.trim());
+
+    const admin = await this.db.withTransaction(async (client) => {
+      const tokenRes = await client.query<{
+        id: string;
+        admin_user_id: string;
+        email: string;
+        full_name: string;
+        status: string;
+      }>(
+        `SELECT t.id, t.admin_user_id, a.email, a.full_name, a.status
+         FROM admin_password_reset_tokens t
+         JOIN admin_users a ON a.id = t.admin_user_id
+         WHERE t.token_hash = $1
+           AND t.used_at IS NULL
+           AND t.expires_at > now()
+         FOR UPDATE OF t`,
+        [tokenHash],
+      );
+
+      const row = tokenRes.rows[0];
+      if (!row || row.status !== 'active') {
+        throw new BadRequestException({
+          code: 'INVALID_OR_EXPIRED_TOKEN',
+          message: 'Reset link is invalid or has expired. Please request a new one.',
+        });
+      }
+
+      await client.query(
+        `UPDATE admin_users SET password_hash = $2, updated_at = now() WHERE id = $1`,
+        [row.admin_user_id, hashPassword(dto.newPassword)],
+      );
+
+      // Mark this and any other pending reset tokens for this admin as used
+      await client.query(
+        `UPDATE admin_password_reset_tokens
+         SET used_at = now()
+         WHERE admin_user_id = $1 AND used_at IS NULL`,
+        [row.admin_user_id],
+      );
+
+      await this.audit.log(
+        {
+          actorAdminId: row.admin_user_id,
+          actorRoleKeys: [],
+          action: 'admin.password_reset_completed',
+          targetType: 'admin_user',
+          targetId: row.admin_user_id,
+          ipAddress: req.ip ?? null,
+          userAgent: req.headers['user-agent'] ?? null,
+        },
+        client,
+      );
+
+      return row;
+    });
+
+    await this.redis.revokeAdminSessions(admin.admin_user_id);
+
+    try {
+      await this.email.sendAdminPasswordChangedEmail({
+        to: admin.email,
+        fullName: admin.full_name,
+      });
+    } catch (err) {
+      this.logger.warn(`Password changed email failed: ${(err as Error).message}`);
+    }
+
+    return {
+      reset: true,
+      message: 'Password updated successfully. Please sign in with your new password.',
     };
   }
 

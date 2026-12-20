@@ -47,6 +47,13 @@ export const env = {
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? '',
   twilioFromNumber: process.env.TWILIO_FROM_NUMBER ?? '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
+  resendApiKey: process.env.RESEND_API_KEY ?? '',
+  emailFrom: process.env.EMAIL_FROM ?? 'HomePulse <support@sushilkumar.tech>',
+  emailSupportAddress: process.env.EMAIL_SUPPORT_ADDRESS ?? 'support@sushilkumar.tech',
+  adminWebBaseUrl: (
+    process.env.ADMIN_WEB_BASE_URL ??
+    (process.env.CORS_ORIGINS?.split(',')[0]?.trim() || 'http://localhost:3000')
+  ).replace(/\/+$/, ''),
   thresholds: {
     refundInrMinor: Number(process.env.REFUND_APPROVAL_THRESHOLD_INR ?? 200000),
     refundUsdMinor: Number(process.env.REFUND_APPROVAL_THRESHOLD_USD ?? 2500),

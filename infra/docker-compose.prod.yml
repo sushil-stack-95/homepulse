@@ -11,6 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ../database/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ../database/seeds/001_rbac_and_flags_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+      - ../database/migrations/002_admin_password_reset_tokens.sql:/docker-entrypoint-initdb.d/03_admin_password_reset_tokens.sql:ro
     command: ["postgres", "-c", "shared_buffers=96MB", "-c", "max_connections=40"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-homepulse} -d ${POSTGRES_DB:-homepulse}"]
@@ -54,6 +55,10 @@ services:
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       FCM_SERVICE_ACCOUNT_JSON_PATH: ${FCM_SERVICE_ACCOUNT_JSON_PATH:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-HomePulse <support@sushilkumar.tech>}
+      EMAIL_SUPPORT_ADDRESS: ${EMAIL_SUPPORT_ADDRESS:-support@sushilkumar.tech}
+      ADMIN_WEB_BASE_URL: ${ADMIN_WEB_BASE_URL:-https://homepulse.vibears.in}
       MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}

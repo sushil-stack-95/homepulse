@@ -14,6 +14,7 @@ services:
       # Automatically applies schema & RBAC/flag seeds on first volume initialization
       - ../database/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ../database/seeds/001_rbac_and_flags_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+      - ../database/migrations/002_admin_password_reset_tokens.sql:/docker-entrypoint-initdb.d/03_admin_password_reset_tokens.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-homepulse} -d ${POSTGRES_DB:-homepulse}"]
       interval: 5s

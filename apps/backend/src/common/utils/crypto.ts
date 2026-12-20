@@ -42,3 +42,13 @@ export function decryptSecret(payload: string): string {
   ]);
   return decrypted.toString('utf8');
 }
+
+/** Generates a URL-safe cryptographically random reset token and its SHA-256 digest. */
+export function generateResetToken(): { rawToken: string; tokenHash: string } {
+  const rawToken = crypto.randomBytes(32).toString('base64url');
+  return { rawToken, tokenHash: hashResetToken(rawToken) };
+}
+
+export function hashResetToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}

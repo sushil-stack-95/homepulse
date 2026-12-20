@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { hashPassword, verifyPassword, encryptSecret, decryptSecret } from './crypto';
+import {
+  hashPassword,
+  verifyPassword,
+  encryptSecret,
+  decryptSecret,
+  generateResetToken,
+  hashResetToken,
+} from './crypto';
 import { generateBase32Secret, generateTotpCode, verifyTotpCode } from './totp';
 import { maskEmail, maskPhone, generateInviteCode, computeSafetyReadiness } from './helpers';
 
@@ -58,5 +65,15 @@ describe('HomePulse core utils', () => {
     assert.equal(partial.score, 2);
     assert.equal(partial.status, 'at_risk');
     assert.deepEqual(partial.missingItems, ['location_always', 'battery_optimization', 'exact_alarm']);
+  });
+
+  it('generates URL-safe reset tokens and deterministic SHA-256 digests', () => {
+    const first = generateResetToken();
+    const second = generateResetToken();
+    assert.ok(first.rawToken.length >= 40);
+    assert.notEqual(first.rawToken, second.rawToken);
+    assert.equal(first.tokenHash, hashResetToken(first.rawToken));
+    assert.notEqual(first.tokenHash, first.rawToken);
+    assert.match(first.tokenHash, /^[a-f0-9]{64}$/);
   });
 });

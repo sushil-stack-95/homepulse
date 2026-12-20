@@ -56,7 +56,13 @@ export async function apiFetch<T>(
 
   const json = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== 'undefined' && !path.includes('/auth/login')) {
+    if (
+      res.status === 401 &&
+      typeof window !== 'undefined' &&
+      !path.includes('/auth/login') &&
+      !path.includes('/auth/forgot-password') &&
+      !path.includes('/auth/reset-password')
+    ) {
       clearStoredSession();
       window.location.href = '/login';
     }
