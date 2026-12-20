@@ -525,6 +525,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
               strings: s,
               userName: _userName,
               planLabel: _activeFamily?.planTier.toUpperCase() ?? 'FREE',
+              familyInviteCode: _activeFamily?.inviteCode,
               transparencyLogs: _transparencyLogs,
               seniorMode: _seniorMode,
               onToggleSeniorMode: (v) => setState(() => _seniorMode = v),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../home/home_dashboard_screen.dart';
 
@@ -32,13 +33,27 @@ class _FamilyScreenState extends State<FamilyScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _shareViaWhatsApp() async {
+  Future<void> _shareFamilyInvite() async {
     final code = widget.activeFamily?.inviteCode ?? 'HMP-XXXXXXXX';
     final text = Uri.encodeComponent(
       'Join our private HomePulse family circle (no ads, mutual check-ins)!\nDownload app: https://homepulse.vibears.in\nInvite code: $code',
     );
     final uri = Uri.parse('https://wa.me/?text=$text');
     if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _shareAppOnly() async {
+    const shareMsg =
+        'HomePulse — Private, ad-free family safety, shared alarms, safe zones & one-tap SOS. Download Android APK: https://homepulse.vibears.in';
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(shareMsg)}');
+    if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _copyAppLinkOnly() async {
+    const shareMsg =
+        'HomePulse — Private, ad-free family safety, shared alarms, safe zones & one-tap SOS. Download Android APK: https://homepulse.vibears.in';
+    await Clipboard.setData(const ClipboardData(text: shareMsg));
+    _toast('App download link copied (no invite code)!');
   }
 
   @override
@@ -64,15 +79,33 @@ class _FamilyScreenState extends State<FamilyScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Invite Parents in 1 Tap', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text('Share & Invite', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 6),
                   Text('Active code (24h expiry, owner approval): $code'),
                   const SizedBox(height: 12),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
-                    onPressed: _shareViaWhatsApp,
-                    icon: const Icon(Icons.share),
-                    label: const Text('Share WhatsApp Family Invite'),
+                    onPressed: _shareFamilyInvite,
+                    icon: const Icon(Icons.group_add),
+                    label: const Text('Share Family Invite (With Code)'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _shareAppOnly,
+                          icon: const Icon(Icons.share, size: 18),
+                          label: const Text('Share App Only'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _copyAppLinkOnly,
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Copy Link'),
+                      ),
+                    ],
                   ),
                 ],
               ),

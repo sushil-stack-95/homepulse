@@ -9,6 +9,7 @@ class ProfileTransparencyScreen extends StatefulWidget {
     required this.strings,
     required this.userName,
     required this.planLabel,
+    this.familyInviteCode,
     required this.transparencyLogs,
     required this.seniorMode,
     required this.onToggleSeniorMode,
@@ -22,6 +23,7 @@ class ProfileTransparencyScreen extends StatefulWidget {
   final AppStrings strings;
   final String userName;
   final String planLabel;
+  final String? familyInviteCode;
   final List<Map<String, dynamic>> transparencyLogs;
   final bool seniorMode;
   final ValueChanged<bool> onToggleSeniorMode;
@@ -43,9 +45,22 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _shareViaWhatsApp(String message) async {
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(message)}');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
   Future<void> _shareApp() async {
-    const shareMsg =
+    const appOnlyMsg =
         'HomePulse — Private, ad-free family safety, shared alarms, safe zones & one-tap SOS. Download Android APK: https://homepulse.vibears.in';
+    final inviteCode = widget.familyInviteCode?.trim();
+    final hasCode = inviteCode != null && inviteCode.isNotEmpty;
+    final familyMsg = hasCode
+        ? 'Join our private HomePulse family circle (no ads, mutual check-ins)!\nDownload app: https://homepulse.vibears.in\nInvite code: $inviteCode'
+        : null;
+
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => Padding(
@@ -54,34 +69,72 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Share HomePulse App', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('Share HomePulse', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             const Text(
-              'Send the direct download link to your family & friends (100% ad-free).',
+              'Choose whether to share your family invite code or only the app download link.',
               style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
             ),
+            if (hasCode && familyMsg != null) ...[
+              const SizedBox(height: 14),
+              const Text('1. Family Invite (App Link + Invite Code)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
+                      onPressed: () async {
+                        await _shareViaWhatsApp(familyMsg);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.group_add, size: 18),
+                      label: const Text('WhatsApp Invite'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: familyMsg));
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _toast('Family invite ($inviteCode) copied!');
+                    },
+                    icon: const Icon(Icons.copy, size: 18),
+                    label: const Text('Copy'),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
-              onPressed: () async {
-                final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(shareMsg)}');
-                if (await canLaunchUrl(uri)) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              icon: const Icon(Icons.chat),
-              label: const Text('Share via WhatsApp'),
+            Text(
+              hasCode ? '2. Only App (No Invite Code)' : 'Share App (Download Link Only)',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(const ClipboardData(text: shareMsg));
-                if (ctx.mounted) Navigator.pop(ctx);
-                _toast('Download link copied to clipboard!');
-              },
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy Download Link'),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F766E), foregroundColor: Colors.white),
+                    onPressed: () async {
+                      await _shareViaWhatsApp(appOnlyMsg);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.share, size: 18),
+                    label: const Text('WhatsApp App'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(const ClipboardData(text: appOnlyMsg));
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _toast('App download link copied (no invite code)!');
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('Copy'),
+                ),
+              ],
             ),
           ],
         ),
@@ -130,8 +183,8 @@ class _ProfileTransparencyScreenState extends State<ProfileTransparencyScreen> {
         ),
         ListTile(
           leading: const Icon(Icons.share, color: Color(0xFF0F766E)),
-          title: const Text('Share HomePulse App'),
-          subtitle: const Text('Send APK download link via WhatsApp or copy link'),
+          title: const Text('Share Family Invite / App'),
+          subtitle: const Text('Share with family invite code or app link only'),
           trailing: const Icon(Icons.chevron_right),
           onTap: _shareApp,
         ),
