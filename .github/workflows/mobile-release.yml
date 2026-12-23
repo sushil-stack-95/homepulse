@@ -1,4 +1,4 @@
-name: Build HomePulse Mobile Releases (Android APK & iOS IPA)
+name: Build HomePulse Mobile Releases (Play Store AAB, APK & iOS IPA)
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   android-release:
-    name: Android Release APK (~20-25 MB arm64)
+    name: Android Play Store AAB & Release APK
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,15 +39,45 @@ jobs:
           EOF
           fi
 
-      - name: Build compact Android arm64 release APK
+      - name: Configure Android release signing from secrets
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KS_B64" | base64 -d > android/app/homepulse-upload.jks
+            cat > android/key.properties <<EOF
+          storePassword=${KS_PASS}
+          keyPassword=${KEY_PASS}
+          keyAlias=${KEY_ALIAS}
+          storeFile=${GITHUB_WORKSPACE}/apps/mobile/android/app/homepulse-upload.jks
+          EOF
+            echo "Release upload keystore configured."
+          else
+            echo "::warning::ANDROID_KEYSTORE_* secrets not fully configured. Outputs will be DEBUG-signed (not uploadable to Google Play Console until secrets are added)."
+          fi
+
+      - name: Build Play Store AAB & compact arm64 release APK
         env:
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY || '' }}
         run: |
           flutter pub get
+          flutter build appbundle --release \
+            --dart-define=API_BASE_URL=https://homepulse.vibears.in \
+            --dart-define=MAP_TILE_URL=${{ vars.MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' }}
           flutter build apk --release --split-per-abi --target-platform android-arm64 \
             --dart-define=API_BASE_URL=https://homepulse.vibears.in \
             --dart-define=MAP_TILE_URL=${{ vars.MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' }}
-          ls -lh build/app/outputs/flutter-apk/
+          ls -lh build/app/outputs/bundle/release/ build/app/outputs/flutter-apk/
+
+      - name: Upload Play Store AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomePulse-Android-PlayStore-AAB
+          path: apps/mobile/build/app/outputs/bundle/release/app-release.aab
+          retention-days: 30
 
       - name: Upload Android Release APK artifact
         uses: actions/upload-artifact@v4

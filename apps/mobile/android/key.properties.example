@@ -1,0 +1,5 @@
+# Copy to apps/mobile/android/key.properties (NEVER commit key.properties or *.jks to git)
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+storeFile=C:/Project/My Space/Keys/homepulse/homepulse-upload.jks
