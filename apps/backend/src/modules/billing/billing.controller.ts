@@ -3,12 +3,14 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   Param,
   Post,
   RawBodyRequest,
   Req,
+  ServiceUnavailableException,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
@@ -57,24 +59,45 @@ export class BillingController {
   @ApiBearerAuth()
   @UseGuards(ConsumerJwtGuard)
   @Post('verify-play')
-  async verifyPlay(@Body() dto: VerifyStorePurchaseDto) {
-    return this.recordVerifiedSubscription('google_play', dto);
+  async verifyPlay(@Req() req: AuthenticatedRequest, @Body() dto: VerifyStorePurchaseDto) {
+    return this.recordVerifiedSubscription(req.consumer!.sub, 'google_play', dto);
   }
 
   @ApiBearerAuth()
   @UseGuards(ConsumerJwtGuard)
   @Post('verify-apple')
-  async verifyApple(@Body() dto: VerifyStorePurchaseDto) {
-    return this.recordVerifiedSubscription('apple_iap', dto);
+  async verifyApple(@Req() req: AuthenticatedRequest, @Body() dto: VerifyStorePurchaseDto) {
+    return this.recordVerifiedSubscription(req.consumer!.sub, 'apple_iap', dto);
   }
 
   private async recordVerifiedSubscription(
+    userId: string,
     provider: 'google_play' | 'apple_iap',
     dto: VerifyStorePurchaseDto,
   ) {
+    // Fail-closed in production until real Google Play Developer API / Apple App Store Server API verification is wired.
+    const allowUnverified = process.env.ENABLE_UNVERIFIED_STORE_RECEIPTS === 'true';
+    if (env.isProd && !allowUnverified) {
+      throw new ServiceUnavailableException({
+        code: 'BILLING_VERIFICATION_NOT_CONFIGURED',
+        message: 'Store receipt verification is not enabled yet in production.',
+      });
+    }
     if (env.isProd && dto.purchaseToken.startsWith('dev_')) {
       throw new BadRequestException({ code: 'INVALID_RECEIPT', message: 'Dev receipt tokens are rejected in production.' });
     }
+
+    const memberCheck = await this.db.query(
+      `SELECT 1 FROM family_members WHERE family_id = $1 AND user_id = $2 AND membership_status = 'active'`,
+      [dto.familyId, userId],
+    );
+    if (!memberCheck.rows[0]) {
+      throw new ForbiddenException({
+        code: 'NOT_FAMILY_MEMBER',
+        message: 'You must be an active member of this family to update its subscription.',
+      });
+    }
+
     const days = dto.billingCycle === 'yearly' ? 365 : 30;
     const periodEnd = new Date(Date.now() + days * 86_400_000);
 
@@ -102,6 +125,12 @@ export class BillingController {
     @Req() req: RawBodyRequest<Request>,
     @Body() body: Record<string, unknown>,
   ) {
+    if (env.isProd && !env.razorpayWebhookSecret) {
+      throw new ServiceUnavailableException({
+        code: 'WEBHOOK_NOT_CONFIGURED',
+        message: 'Razorpay webhook secret is not configured in production.',
+      });
+    }
     if (env.razorpayWebhookSecret) {
       if (!signature) {
         throw new UnauthorizedException({ code: 'MISSING_SIGNATURE', message: 'Missing Razorpay webhook signature.' });

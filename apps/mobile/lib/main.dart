@@ -29,6 +29,7 @@ class HomePulseApp extends StatefulWidget {
 }
 
 class _HomePulseAppState extends State<HomePulseApp> {
+  final GlobalKey<ScaffoldMessengerState> _messengerKey = GlobalKey<ScaffoldMessengerState>();
   final ApiClient _api = ApiClient();
 
   String _lang = 'en';
@@ -68,6 +69,15 @@ class _HomePulseAppState extends State<HomePulseApp> {
     }
   }
 
+  void _showSnack(String message, {bool isError = false}) {
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? const Color(0xFFB91C1C) : const Color(0xFF0F766E),
+      ),
+    );
+  }
+
   void _toggleLang() => setState(() => _lang = _lang == 'en' ? 'hi' : 'en');
 
   Future<void> _handleSignIn(String provider, bool _) async {
@@ -82,7 +92,19 @@ class _HomePulseAppState extends State<HomePulseApp> {
           name = googleUser.name;
           email = googleUser.email;
           idToken = googleUser.idToken;
+        } else if (!kDebugMode) {
+          final authErr = AuthService.instance.lastError;
+          if (authErr != null) {
+            _showSnack(
+              'Google Sign-In failed. Please check Play Services & Firebase OAuth setup.',
+              isError: true,
+            );
+          }
+          return;
         }
+      } else if (provider == 'apple' && !kDebugMode) {
+        _showSnack('Sign in with Apple is coming soon on iOS.', isError: true);
+        return;
       }
 
       if (email == null) {
@@ -91,6 +113,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
           email = 'aarav@demo.homepulse.app';
         } else {
           // Never silently fall back to a demo account in production release builds!
+          _showSnack('Sign-In could not be completed. Please try again.', isError: true);
           return;
         }
       }
@@ -110,9 +133,13 @@ class _HomePulseAppState extends State<HomePulseApp> {
         await _syncDashboardData();
       }
       if (mounted) setState(() => _loggedIn = true);
-    } catch (_) {
-      // In debug/widget tests allow preview; in release builds keep user on login screen
-      if (kDebugMode && mounted) setState(() => _loggedIn = true);
+    } catch (e) {
+      // In debug/widget tests allow preview; in release builds show real error and stay on login screen
+      if (kDebugMode && mounted) {
+        setState(() => _loggedIn = true);
+      } else {
+        _showSnack('Unable to sign in right now: $e', isError: true);
+      }
     }
   }
 
@@ -628,6 +655,7 @@ class _HomePulseAppState extends State<HomePulseApp> {
     }
 
     return MaterialApp(
+      scaffoldMessengerKey: _messengerKey,
       title: s.appTitle,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/l10n/strings.dart';
 
@@ -95,18 +96,20 @@ class _LoginScreenState extends State<LoginScreen> {
                   label: const Text('Continue with Google', style: TextStyle(fontSize: 16)),
                 ),
               ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 52,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: _ageConfirmed ? () => widget.onSignIn('apple', true) : null,
+                    icon: const Icon(Icons.apple),
+                    label: const Text('Continue with Apple', style: TextStyle(fontSize: 16)),
                   ),
-                  onPressed: _ageConfirmed ? () => widget.onSignIn('apple', true) : null,
-                  icon: const Icon(Icons.apple),
-                  label: const Text('Continue with Apple', style: TextStyle(fontSize: 16)),
                 ),
-              ),
+              ],
               const SizedBox(height: 14),
               Text(
                 s.emergencyDisclaimer,

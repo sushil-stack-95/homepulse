@@ -18,11 +18,16 @@ class AuthService {
   static final AuthService instance = AuthService._();
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: const ['email', 'profile']);
+  String? lastError;
 
   /// Triggers native Google Sign-In on Android/iOS (requires SHA-1 + google-services.json oauth_client).
   /// Returns null if user cancels or if native OAuth isn't configured yet.
   Future<GoogleAuthResult?> signInWithGoogle() async {
-    if (kIsWeb) return null;
+    lastError = null;
+    if (kIsWeb) {
+      lastError = 'Google Sign-In is not available on web preview.';
+      return null;
+    }
     try {
       final account = await _googleSignIn.signIn();
       if (account == null) return null;
@@ -34,6 +39,7 @@ class AuthService {
       );
     } catch (e) {
       debugPrint('[AuthService] Native Google Sign-In unavailable/failed: $e');
+      lastError = e.toString();
       return null;
     }
   }
