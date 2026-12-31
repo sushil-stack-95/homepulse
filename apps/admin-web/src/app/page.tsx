@@ -67,8 +67,7 @@ export default function HomePage() {
         </div>
 
         <div className="mt-3 text-xs text-slate-400">
-          Version <strong className="text-slate-200">v0.1.0 Beta</strong> · Android (arm64-v8a) &amp; iOS (CI IPA/TestFlight) · Live API:{' '}
-          <code className="text-teal-300">homepulse.vibears.in</code>
+          Version <strong className="text-slate-200">v0.1.0 Beta</strong> · Android Beta Live · iOS Coming Soon
         </div>
 
         <div className="mt-14 grid gap-4 text-left sm:grid-cols-2 lg:grid-cols-4">
@@ -95,7 +94,7 @@ export default function HomePage() {
         <div className="mx-auto mt-12 max-w-2xl rounded-2xl border border-white/10 bg-slate-900/60 p-6 text-left">
           <h3 className="text-sm font-bold text-white">Quick Install Steps (Android Beta)</h3>
           <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
-            <li>Tap <strong>Download Android App (APK)</strong> above on your Android phone.</li>
+            <li>Tap <strong>Download Android (APK)</strong> above on your Android phone.</li>
             <li>When prompted, tap <strong>Settings → Allow from this source</strong> (required for beta APKs outside Play Store).</li>
             <li>Install <strong>HomePulse</strong>, sign in, and follow the 3-step permission setup.</li>
           </ol>

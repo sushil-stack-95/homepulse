@@ -9,7 +9,7 @@ import { PasswordInput } from '@/components/PasswordInput';
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('admin@homepulse.app');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +71,8 @@ export default function AdminLoginPage() {
             <input
               type="email"
               required
+              placeholder="admin@homepulse.app"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"

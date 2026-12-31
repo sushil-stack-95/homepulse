@@ -30,18 +30,23 @@ async function bootstrap() {
   app.useGlobalInterceptors(new EnvelopeInterceptor());
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('HomePulse API')
-    .setDescription('Family Safety, Shared Alarms, Admin RBAC & Finance Dashboard API')
-    .setVersion('2.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+  const enableSwagger = !env.isProd || process.env.ENABLE_SWAGGER_DOCS === 'true';
+  if (enableSwagger) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('HomePulse API')
+      .setDescription('Family Safety, Shared Alarms, Admin RBAC & Finance Dashboard API')
+      .setVersion('2.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document);
+  }
 
   await app.listen(env.port);
   console.log(`🚀 HomePulse Backend running on http://localhost:${env.port}`);
-  console.log(`📘 Swagger / OpenAPI docs: http://localhost:${env.port}/docs`);
+  if (enableSwagger) {
+    console.log(`📘 Swagger / OpenAPI docs: http://localhost:${env.port}/docs`);
+  }
 }
 
 bootstrap();
